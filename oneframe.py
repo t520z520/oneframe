@@ -1,7 +1,9 @@
 """A synchronous controller for one private One Frame display (Linux, Python 3.10+)."""
 import argparse
 import json
+import math
 import os
+import struct
 from pathlib import Path
 import subprocess
 import tempfile
@@ -17,6 +19,7 @@ class Display:
                         WAYLAND_DISPLAY="oneframe-0", XDG_SESSION_TYPE="wayland")
         for name in ("DISPLAY", "WAYLAND_SOCKET"):
             self.env.pop(name, None)
+        self._png = None
         self._clients = []
         self._server = None
         try:
@@ -36,7 +39,10 @@ class Display:
         line = self._server.stdout.readline()
         if not line:
             raise RuntimeError("oneframed stopped unexpectedly")
-        return json.loads(line)
+        info = json.loads(line)
+        if "error" in info:
+            raise RuntimeError(info["error"])
+        return info
 
     def launch(self, *args):
         client = subprocess.Popen(args, env=self.env, stdin=subprocess.DEVNULL)
@@ -59,23 +65,23 @@ class Display:
 
     def step(self, timeout=.1):
         """One callback batch. Wait at most timeout seconds for a buffer commit."""
-        before = self._request(b"p")
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            if self.stats()["buffers"] > before["buffers"]:
-                return True
-            time.sleep(.002)
-        return False
+        ms = math.ceil(timeout * 1000)
+        if timeout < 0 or ms > 2**31 - 1:
+            raise ValueError("Invalid frame timeout")
+        return self._request(struct.pack("=cI", b"p", ms))["updated"]
 
     def capture(self):
         """Composite current buffers without advancing animations."""
         info = self._request(b"c")
         size = info["bytes"]
         if not size:
-            raise RuntimeError("Could not composite or encode output")
+            if self._png is None:
+                raise RuntimeError("Unexpected empty capture")
+            return self._png
         png = self._server.stdout.read(size)
         if len(png) != size:
             raise EOFError("Incomplete PNG")
+        self._png = png
         return png
 
     def observe(self, timeout=.1):

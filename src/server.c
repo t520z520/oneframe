@@ -23,16 +23,31 @@ static struct wl_display *display;
 static struct wlr_scene *scene;
 static struct wlr_scene_output *viewport;
 static struct wl_list surfaces;
-static uint64_t buffers, captures, callbacks;
+static uint64_t buffers, captures, callbacks, revision, encodes;
+static struct wl_event_source *deadline;
+static bool waiting;
+
+// The controller sends a single outstanding request. Keep dispatching Wayland
+// traffic while the application prepares its next buffer.
+static int finish_step(void *commit) {
+    if (waiting) {
+        waiting = false;
+        wl_event_source_timer_update(deadline, 0);
+        puts(commit ? "{\"updated\":true}" : "{\"updated\":false}");
+        fflush(stdout);
+    }
+    return 0;
+}
 
 struct surface {
     struct wlr_surface *wlr;
     struct wl_list link;
-    struct wl_listener commit, destroy;
+    struct wl_listener commit, unmap, destroy;
 };
 
 static void committed(struct wl_listener *listener, void *data) {
     (void)listener;
+    revision++;
     struct wlr_surface *surface = data;
     struct wlr_xdg_surface *xdg = wlr_xdg_surface_try_from_wlr_surface(surface);
     if (xdg && xdg->initial_commit) {
@@ -40,12 +55,21 @@ static void committed(struct wl_listener *listener, void *data) {
     }
     if ((surface->current.committed & WLR_SURFACE_STATE_BUFFER) && surface->buffer) {
         buffers++;
+        finish_step(surface);
     }
+}
+
+static void unmapped(struct wl_listener *listener, void *data) {
+    (void)listener;
+    (void)data;
+    revision++;
 }
 
 static void destroyed(struct wl_listener *listener, void *data) {
     (void)data;
     struct surface *s = wl_container_of(listener, s, destroy);
+    revision++;
+    wl_list_remove(&s->unmap.link);
     wl_list_remove(&s->link);
     wl_list_remove(&s->commit.link);
     wl_list_remove(&s->destroy.link);
@@ -57,6 +81,8 @@ static void created(struct wl_listener *listener, void *data) {
     struct surface *s = calloc(1, sizeof(*s));
     if (!s) exit(1);
     s->wlr = data;
+    s->unmap.notify = unmapped;
+    wl_signal_add(&s->wlr->events.unmap, &s->unmap);
     s->commit.notify = committed;
     s->destroy.notify = destroyed;
     wl_signal_add(&s->wlr->events.commit, &s->commit);
@@ -101,12 +127,18 @@ static void reply(size_t bytes) {
         pending += wl_list_length(&s->wlr->current.frame_callback_list);
     }
     printf("{\"mapped\":%d,\"pending\":%d,\"callbacks\":%"PRIu64
-           ",\"buffers\":%"PRIu64",\"captures\":%"PRIu64",\"bytes\":%zu}\n",
-           mapped, pending, callbacks, buffers, captures, bytes);
+           ",\"buffers\":%"PRIu64",\"captures\":%"PRIu64",\"encodes\":%"PRIu64",\"revision\":%"PRIu64",\"bytes\":%zu}\n",
+           mapped, pending, callbacks, buffers, captures, encodes, revision, bytes);
 }
 
 // The backend's periodic frame events never call this function.
 static void capture(void) {
+    static uint64_t encoded_revision;
+    if (encodes && revision == encoded_revision) {
+        captures++;
+        reply(0); // Controller still has the last PNG.
+        return;
+    }
     struct wlr_output_state state;
     wlr_output_state_init(&state);
     wlr_damage_ring_add_whole(&viewport->damage_ring);
@@ -119,12 +151,14 @@ static void capture(void) {
             WLR_BUFFER_DATA_PTR_ACCESS_READ, &pixels, &format, &stride)) goto done;
     png_image image = { .version = PNG_IMAGE_VERSION,
         .width = state.buffer->width, .height = state.buffer->height,
-        .format = PNG_FORMAT_BGRA };
+        .flags = PNG_IMAGE_FLAG_FAST, .format = PNG_FORMAT_BGRA };
     png_alloc_size_t size = PNG_IMAGE_PNG_SIZE_MAX(image);
     void *png = malloc(size);
     if (png && (format == DRM_FORMAT_XRGB8888 || format == DRM_FORMAT_ARGB8888) &&
         png_image_write_to_memory(&image, png, &size, 0, pixels, stride, NULL)) {
         captures++;
+        encodes++;
+        encoded_revision = revision;
         reply(size);
         fwrite(png, 1, size, stdout);
     } else {
@@ -134,11 +168,11 @@ static void capture(void) {
     png_image_free(&image);
     wlr_buffer_end_data_ptr_access(state.buffer);
     wlr_output_state_finish(&state);
-    if (!size) reply(0);
+    if (!size) puts("{\"error\":\"PNG encoding failed\"}");
     return;
 done:
     wlr_output_state_finish(&state);
-    reply(0);
+    puts("{\"error\":\"Composition failed\"}");
 }
 
 static int command(int fd, uint32_t mask, void *data) {
@@ -149,7 +183,20 @@ static int command(int fd, uint32_t mask, void *data) {
         wl_display_terminate(display);
         return 0;
     }
-    if (op == 'p') pulse();
+    if (op == 'p') {
+        // The entire five-byte request is an atomic pipe write from the SDK.
+        uint32_t ms;
+        if (read(fd, &ms, sizeof(ms)) != sizeof(ms) || ms > INT32_MAX) {
+            wl_display_terminate(display);
+            return 0;
+        }
+        uint64_t prior = callbacks;
+        pulse();
+        waiting = true;
+        if (!ms || callbacks == prior || wl_event_source_timer_update(deadline, ms) < 0)
+            finish_step(NULL);
+        return 0;
+    }
     if (op == 'c') capture();
     else reply(0);
     fflush(stdout);
@@ -194,10 +241,12 @@ int main(int argc, char **argv) {
     wlr_output_create_global(output, display);
     struct wl_event_source *control = wl_event_loop_add_fd(loop, STDIN_FILENO,
         WL_EVENT_READABLE, command, NULL);
-    if (!control || wl_display_add_socket(display, "oneframe-0") < 0) return 1;
+    deadline = wl_event_loop_add_timer(loop, finish_step, NULL);
+    if (!deadline || !control || wl_display_add_socket(display, "oneframe-0") < 0) return 1;
     reply(0);
     fflush(stdout);
     wl_display_run(display);
+    wl_event_source_remove(deadline);
     wl_event_source_remove(control);
     wl_display_destroy_clients(display);
     wlr_scene_node_destroy(&scene->tree.node);

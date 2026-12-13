@@ -6,6 +6,7 @@ WORKDIR /opt/oneframe
 COPY Makefile oneframe.py experiment.py ./
 COPY src/ src/
 COPY tests/ tests/
+COPY benchmarks/ benchmarks/
 RUN make
 USER 65534:65534
 CMD ["python3", "experiment.py"]

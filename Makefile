@@ -21,3 +21,13 @@ clean:
 	rm -rf build
 
 .PHONY: all test clean
+
+build/seat.so: benchmarks/seat.c
+	mkdir -p build
+	$(CC) -shared -fPIC -o $@ $< $(shell pkg-config --cflags --libs libweston-14 wayland-server)
+
+benchmark: all build/seat.so
+	python3 -m benchmarks.compare
+	python3 -m benchmarks.report build/results/raw.jsonl
+
+.PHONY: benchmark

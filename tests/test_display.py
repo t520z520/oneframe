@@ -75,3 +75,47 @@ class DisplayTest(unittest.TestCase):
                 time.sleep(.01)
             self.assertEqual(display.stats()["mapped"], 0)
             self.assertFalse(display.step(.01))
+
+    def test_cache_and_disconnect(self):
+        with Display(320, 320) as display:
+            blank = display.capture()
+            self.assertEqual(display.capture(), blank)
+            self.assertEqual(display.stats()["encodes"], 1)
+            proc = display.launch("weston-simple-shm")
+            display.wait_mapped()
+            self.assertNotEqual(display.capture(), blank)
+            self.assertEqual(display.stats()["encodes"], 2)
+            proc.terminate()
+            proc.wait(timeout=2)
+            limit = time.monotonic() + 1
+            while display.stats()["mapped"] and time.monotonic() < limit:
+                time.sleep(.005)
+            self.assertEqual(display.capture(), blank)
+            self.assertEqual(display.stats()["encodes"], 3)
+
+    def test_step_validation_and_no_pending_callbacks(self):
+        with Display(320, 320) as display:
+            with self.assertRaises(ValueError):
+                display.step(-1)
+            with self.assertRaises(ValueError):
+                display.step(3e6)
+            start = time.monotonic()
+            self.assertFalse(display.step(2))
+            self.assertLess(time.monotonic() - start, 1)
+
+    def test_stalled_client_deadline_and_recovery(self):
+        import signal
+        with Display(320, 320) as display:
+            proc = display.launch("weston-simple-shm")
+            display.wait_mapped()
+            proc.send_signal(signal.SIGSTOP)
+            try:
+                os.waitpid(proc.pid, os.WUNTRACED)
+                self.assertFalse(display.step(.025))
+                self.assertEqual(display.stats()["pending"], 0)
+            finally:
+                proc.send_signal(signal.SIGCONT)
+            limit = time.monotonic() + 1
+            while not display.stats()["pending"] and time.monotonic() < limit:
+                time.sleep(.005)
+            self.assertTrue(display.step(1))

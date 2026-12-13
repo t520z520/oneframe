@@ -1,12 +1,10 @@
 # One Frame
 
-> **Your AI agent doesn't need 60 FPS.**
->
-> **It needs one frame, when it asks for it.**
+One Frame runs a Wayland application on a private display and returns a PNG when you ask for one. It was built for GUI agents that spend seconds between observations. While the agent is busy, the compositor holds frame callbacks and continues to process client requests. Applications that wait for those callbacks can skip drawing intermediate frames.
 
-A request-driven headless Wayland compositor for GUI agents. Give an animated client a frame callback when you want to look, wait for a buffer, then take a PNG. The display stays alive between observations.
+The useful distinction is whether the application waits. A scrolling terminal can keep reading its input without repainting every line. A 3D application that swaps buffers as fast as possible can still keep the GPU busy.
 
-**Status · experimental** — Linux, wlroots 0.18, xdg-shell, shared-memory buffers, CPU composition with Pixman. Tested on WSL2 with Weston 14 clients. Use one trusted app per display. No physical display or GPU required.
+**Experimental.** Tested on WSL2 with Foot, a GTK progress dialog and glmark2. The compositor uses wlroots 0.18 and Pixman. A client can use hardware acceleration if it can present through shared memory. See the [Weston comparison](benchmarks/README.md) for measurements and limits.
 
 ## Try it
 
@@ -28,6 +26,10 @@ python3 oneframe.py --width 320 --height 320 --frames 3 --interval 1 -- weston-s
 
 Open `frames/0001.png` through `0003.png`. The CLI overwrites matching filenames. Choose another directory with `--output`. The JSON lines report counters and whether any new buffer arrived during each observation.
 
+## Optional container
+
+The Dockerfile packages the compositor and smoke tests with Debian 13's wlroots ABI. It's useful on a host with a different wlroots release. The image defaults to the small callback experiment and runs as an unprivileged user. The full Weston comparison and Windows GPU sampler run separately on the host.
+
 With Docker, run `docker build -t oneframe .`, then `docker run --rm oneframe` for the experiment or `docker run --rm oneframe make test` for integration tests. No host Wayland socket or GPU mount is needed.
 
 ## Python API
@@ -46,15 +48,15 @@ with Display(640, 480) as desktop:
     print(updated, desktop.stats())
 ```
 
-- `step(timeout)` releases one batch of pending callbacks on mapped surfaces. It waits for the first new buffer anywhere on this display, up to the supplied seconds. It skips composition.
-- `capture()` composites the latest buffers into one PNG without issuing callbacks.
+- `step(timeout)` releases one batch of pending callbacks on mapped surfaces. If there are no pending callbacks, it returns immediately. Otherwise it waits for the first new buffer anywhere on this display, up to the supplied timeout in seconds. It skips composition.
+- `capture()` returns a PNG without issuing callbacks. It reuses the previous PNG if no surface has committed, unmapped or been destroyed since capture.
 - `observe(timeout)` calls both. A false update flag means no new buffer was detected during the wait. The PNG still shows the latest available state. The timeout covers waiting for a commit. Encoding takes additional time.
-- `stats()` reports mapped surface count, pending callback count, cumulative callbacks sent, buffer commits and successful captures. A buffer commit does not guarantee a pixel change.
+- `stats()` reports mapped surface count, pending callback count, cumulative callbacks sent, buffer commits, successful capture requests, actual PNG encodes and the scene revision. A buffer commit does not guarantee a pixel change.
 - Use several steps before capturing for a frame-count-based animation. No virtual clock is supplied. Time-based animations can jump ahead after a long pause.
 
 Each Display has a private runtime directory and one server process. The parent environment, WSLg and other sessions are untouched. Calls are synchronous. Use a single caller per Display. Closing it terminates direct clients launched by the wrapper. The private socket does not sandbox applications.
 
-## Reproduce the comparison
+## Small callback experiment
 
 `experiment.py` runs the same unmodified `weston-simple-shm` animation in two fresh sessions. Both save the PNGs in memory at one-second intervals. The first also pulses between captures. Counts exclude startup. On WSL2 with wlroots 0.18.2 and Weston 14.0.2, one run produced
 
@@ -67,9 +69,9 @@ These rates are requested by the harness. They compare two schedules on One Fram
 
 ## How it works
 
-The C server processes Wayland requests continuously. Its headless output can emit timing events, but no periodic handler paints the scene. The controller communicates over anonymous pipes. A single byte requests statistics (`s`), a callback pulse (`p`), composition (`c`), or shutdown (`q`). Startup and each non-shutdown command return one JSON line followed by exactly `bytes` binary bytes. Only captures include a payload. EOF also stops the server.
+The [server](src/server.c) and [Python controller](oneframe.py) communicate over private pipes. Only an explicit capture triggers composition. The C event loop waits for a new buffer or a deadline without polling the client. A changed scene gets a full Pixman redraw and fast lossless PNG encoding. Fast encoding trades larger files for less CPU time.
 
-The scene uses wlroots xdg-shell helpers, with top-level windows stacked at the origin. A capture forces a full redraw and reads the Pixman buffer into libpng. No screenshot caching or GPU intercepts. See [server.c](src/server.c) and [oneframe.py](oneframe.py).
+A step releases callbacks on **all mapped surfaces**. The first buffer commit can come from an unrelated window. Use a single trusted app per display. The update flag confirms a commit during the wait, not that a task is complete. For a clock-driven client that submits on its own, a capture may change even if the flag is false.
 
 ## Limits
 
