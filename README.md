@@ -56,6 +56,10 @@ with Display(640, 480) as desktop:
 
 Each Display has a private runtime directory and one server process. The parent environment, WSLg and other sessions are untouched. Calls are synchronous. Use a single caller per Display. Closing it terminates direct clients launched by the wrapper. The private socket does not sandbox applications.
 
+## Chromium benchmark
+
+See the [Chromium comparison](benchmarks/chromium/README.md) for identical CDP screenshot requests on One Frame, Xvfb and native headless Chromium. It includes a software-only Canvas control and a separate hardware-accelerated headless test.
+
 ## Small callback experiment
 
 `experiment.py` runs the same unmodified `weston-simple-shm` animation in two fresh sessions. Both save the PNGs in memory at one-second intervals. The first also pulses between captures. Counts exclude startup. On WSL2 with wlroots 0.18.2 and Weston 14.0.2, one run produced
