@@ -1,4 +1,4 @@
-"""A synchronous controller for one private Relief display (Linux, Python 3.10+)."""
+"""A synchronous controller for one private One Frame display (Linux, Python 3.10+)."""
 import argparse
 import json
 import os
@@ -12,16 +12,16 @@ class Display:
     """Single caller. All client processes launched here belong to this session."""
 
     def __init__(self, width=1280, height=720):
-        self._runtime = tempfile.TemporaryDirectory(prefix="relief-", dir="/tmp")
+        self._runtime = tempfile.TemporaryDirectory(prefix="oneframe-", dir="/tmp")
         self.env = dict(os.environ, XDG_RUNTIME_DIR=self._runtime.name,
-                        WAYLAND_DISPLAY="relief-0", XDG_SESSION_TYPE="wayland")
+                        WAYLAND_DISPLAY="oneframe-0", XDG_SESSION_TYPE="wayland")
         for name in ("DISPLAY", "WAYLAND_SOCKET"):
             self.env.pop(name, None)
         self._clients = []
         self._server = None
         try:
             self._server = subprocess.Popen(
-                [Path(__file__).resolve().parent / "build/reliefd", str(width), str(height)],
+                [Path(__file__).resolve().parent / "build/oneframed", str(width), str(height)],
                 env=self.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
             self._request(b"")
         except BaseException:
@@ -35,7 +35,7 @@ class Display:
         self._server.stdin.flush()
         line = self._server.stdout.readline()
         if not line:
-            raise RuntimeError("reliefd stopped unexpectedly")
+            raise RuntimeError("oneframed stopped unexpectedly")
         return json.loads(line)
 
     def launch(self, *args):

@@ -1,4 +1,8 @@
-# Relief
+# One Frame
+
+> **Your AI agent doesn't need 60 FPS.**
+>
+> **It needs one frame, when it asks for it.**
 
 A request-driven headless Wayland compositor for GUI agents. Give an animated client a frame callback when you want to look, wait for a buffer, then take a PNG. The display stays alive between observations.
 
@@ -19,12 +23,12 @@ As a regular user, run these from the checkout.
 ```sh
 make test
 python3 experiment.py
-python3 relief.py --width 320 --height 320 --frames 3 --interval 1 -- weston-simple-shm
+python3 oneframe.py --width 320 --height 320 --frames 3 --interval 1 -- weston-simple-shm
 ```
 
 Open `frames/0001.png` through `0003.png`. The CLI overwrites matching filenames. Choose another directory with `--output`. The JSON lines report counters and whether any new buffer arrived during each observation.
 
-With Docker, run `docker build -t relief .`, then `docker run --rm relief` for the experiment or `docker run --rm relief make test` for integration tests. No host Wayland socket or GPU mount is needed.
+With Docker, run `docker build -t oneframe .`, then `docker run --rm oneframe` for the experiment or `docker run --rm oneframe make test` for integration tests. No host Wayland socket or GPU mount is needed.
 
 ## Python API
 
@@ -32,7 +36,7 @@ Python 3.10+ and the standard library are sufficient after building the server.
 
 ```python
 from pathlib import Path
-from relief import Display
+from oneframe import Display
 
 with Display(640, 480) as desktop:
     desktop.launch("weston-simple-shm")
@@ -59,17 +63,17 @@ Each Display has a private runtime directory and one server process. The parent 
 1 Hz, 3.007s callbacks=3 buffers=3 captures=3 distinct_pngs=3 missed=0
 ```
 
-These rates are requested by the harness. They compare two schedules on Relief. They do not measure another compositor, energy, GPU usage, or agent accuracy. Different runs may vary. The tests also exercise `weston-simple-damage` with rotating buffer transforms, idle captures, disconnects, timeouts and concurrent displays.
+These rates are requested by the harness. They compare two schedules on One Frame. They do not measure another compositor, energy, GPU usage, or agent accuracy. Different runs may vary. The tests also exercise `weston-simple-damage` with rotating buffer transforms, idle captures, disconnects, timeouts and concurrent displays.
 
 ## How it works
 
 The C server processes Wayland requests continuously. Its headless output can emit timing events, but no periodic handler paints the scene. The controller communicates over anonymous pipes. A single byte requests statistics (`s`), a callback pulse (`p`), composition (`c`), or shutdown (`q`). Startup and each non-shutdown command return one JSON line followed by exactly `bytes` binary bytes. Only captures include a payload. EOF also stops the server.
 
-The scene uses wlroots xdg-shell helpers, with top-level windows stacked at the origin. A capture forces a full redraw and reads the Pixman buffer into libpng. No screenshot caching or GPU intercepts. See [server.c](src/server.c) and [relief.py](relief.py).
+The scene uses wlroots xdg-shell helpers, with top-level windows stacked at the origin. A capture forces a full redraw and reads the Pixman buffer into libpng. No screenshot caching or GPU intercepts. See [server.c](src/server.c) and [oneframe.py](oneframe.py).
 
 ## Limits
 
 - [Wayland frame callbacks](https://wayland.freedesktop.org/docs/html/apa.html#protocol-spec-wl_surface-request-frame) are pacing hints. Independent timers, GPU jobs and clients that ignore callbacks can keep running. Clients also draw an initial buffer before observation.
-- Clients must connect to Relief at launch. Another compositor's existing windows cannot be paced this way. An initial buffer is required for `wait_mapped`.
+- Clients must connect to One Frame at launch. Another compositor's existing windows cannot be paced this way. An initial buffer is required for `wait_mapped`.
 - One output, up to 4096 × 4096, little-endian Linux. No keyboard or pointer injection, XWayland, GPU DMA-BUF import, Vulkan layer or desktop window management. Apps requiring these features may fail to start.
 - Native dependencies target the wlroots 0.18 API. Newer releases need a port. Use the Debian environment above when your distro has a different ABI.

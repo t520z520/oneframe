@@ -1,7 +1,7 @@
 """Compare a paced callback stream to three observations over the same interval."""
 import time
 
-from relief import Display
+from oneframe import Display
 
 
 def trial(hz, seconds=3):

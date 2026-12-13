@@ -4,7 +4,7 @@ import struct
 import time
 import unittest
 
-from relief import Display
+from oneframe import Display
 
 
 class DisplayTest(unittest.TestCase):

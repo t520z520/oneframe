@@ -194,7 +194,7 @@ int main(int argc, char **argv) {
     wlr_output_create_global(output, display);
     struct wl_event_source *control = wl_event_loop_add_fd(loop, STDIN_FILENO,
         WL_EVENT_READABLE, command, NULL);
-    if (!control || wl_display_add_socket(display, "relief-0") < 0) return 1;
+    if (!control || wl_display_add_socket(display, "oneframe-0") < 0) return 1;
     reply(0);
     fflush(stdout);
     wl_display_run(display);
