@@ -1,0 +1,16 @@
+name: Headless Wayland
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential pkg-config python3 libwlroots-0.18-dev libwayland-bin wayland-protocols libpng-dev weston
+      - run: make test
+      - run: python3 experiment.py
