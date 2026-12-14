@@ -119,3 +119,11 @@ class DisplayTest(unittest.TestCase):
             while not display.stats()["pending"] and time.monotonic() < limit:
                 time.sleep(.005)
             self.assertTrue(display.step(1))
+
+    def test_compositor_exits_cleanly(self):
+        with Display(320, 320) as display:
+            server = display._server
+            display.launch("weston-simple-shm")
+            display.wait_mapped()
+            display.observe()
+        self.assertEqual(server.returncode, 0)

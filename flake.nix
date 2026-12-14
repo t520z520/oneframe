@@ -1,8 +1,7 @@
 {
   description = "One Frame headless Wayland compositor and Python controller";
 
-  # This branch still packages the wlroots 0.18 ABI.
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.11";
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
 
   outputs = { self, nixpkgs }:
     let
@@ -34,7 +33,7 @@
             };
             nativeBuildInputs = with pkgs; [ pkg-config wayland-scanner ];
             buildInputs = with pkgs; [
-              wlroots_0_18 wayland wayland-protocols pixman libpng libdrm libxkbcommon
+              wlroots_0_19 wayland wayland-protocols pixman libpng libdrm libxkbcommon
             ];
             makeFlags = [ "-f" "compositor/Makefile" ];
             installPhase = ''

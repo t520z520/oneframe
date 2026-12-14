@@ -8,9 +8,10 @@ clean:
 
 .PHONY: all test clean
 
+WESTON = $(shell pkg-config --exists libweston-16 && echo libweston-16 || echo libweston-14)
 build/seat.so: benchmarks/seat.c
 	mkdir -p build
-	$(CC) -shared -fPIC -o $@ $< $(shell pkg-config --cflags --libs libweston-14 wayland-server)
+	$(CC) -shared -fPIC -o $@ $< $(shell pkg-config --cflags --libs $(WESTON) wayland-server)
 
 benchmark: all build/seat.so
 	python3 -m benchmarks.compare

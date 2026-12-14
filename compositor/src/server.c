@@ -249,6 +249,9 @@ int main(int argc, char **argv) {
     wl_event_source_remove(deadline);
     wl_event_source_remove(control);
     wl_display_destroy_clients(display);
+    wl_list_remove(&on_surface.link);
+    wl_list_remove(&on_top.link);
+    wl_list_remove(&on_popup.link);
     wlr_scene_node_destroy(&scene->tree.node);
     wlr_backend_destroy(backend);
     wlr_allocator_destroy(allocator);

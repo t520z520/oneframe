@@ -1,8 +1,9 @@
+WLR := $(shell pkg-config --exists wlroots-0.19 && echo wlroots-0.19 || echo wlroots-0.18)
 CC ?= cc
 CFLAGS ?= -O2 -g
 DEPS = wayland-server pixman-1 libpng libdrm
-CPPFLAGS += -DWLR_USE_UNSTABLE -Ibuild -I$(shell pkg-config --variable=includedir wlroots-0.18)/wlroots-0.18 $(shell pkg-config --cflags $(DEPS))
-LDLIBS += $(shell pkg-config --libs $(DEPS)) -lwlroots-0.18
+CPPFLAGS += -DWLR_USE_UNSTABLE -Ibuild -I$(shell pkg-config --variable=includedir $(WLR))/$(WLR) $(shell pkg-config --cflags $(DEPS))
+LDLIBS += $(shell pkg-config --libs $(DEPS)) -l$(WLR)
 PROTOCOLS := $(shell pkg-config --variable=pkgdatadir wayland-protocols)
 
 all: build/oneframed

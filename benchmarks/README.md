@@ -4,7 +4,7 @@ The runner starts each application on a fresh private display, waits for startup
 
 ## Run on Debian 13
 
-Install the main build dependencies listed in the [project README](../README.md), then install these additional packages.
+Install the main build dependencies listed in the [build guide](../docs/build.md#debian-13-without-nix), then install these additional packages.
 
 ```sh
 apt-get install -y libweston-14-dev foot fonts-dejavu-mono yad glmark2-wayland \
