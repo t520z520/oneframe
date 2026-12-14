@@ -1,0 +1,28 @@
+name: oneframe
+title: One Frame
+repo: https://github.com/t520z520/oneframe
+subdir: plugins/hermes/oneframe
+sha: "@COMMIT@"
+version: "0.2.0"
+description: >-
+  Use the standard Hermes computer_use tool on an on-demand Linux Wayland
+  desktop. Requires a separate One Frame launcher and the host's CUA Driver.
+  Reads display/session metadata and screen contents, sends input and connects
+  to a private Unix socket. The launcher can preload an EGL shim, override
+  Mesa presentation and start a local VNC viewer service. Optional Desktop panel
+  allows authenticated dashboard users to view and control the session.
+  Uses private CUA and placement imports. No plugin telemetry, downloads or core overrides.
+maintainer: t520z520
+tier: community
+category: desktop
+requires_hermes: ">=1.0.4"
+platforms: [linux]
+known_issues:
+  - "Requires in-process providers, explicit gateway placement and a dedicated session. No remote terminal placement."
+  - "The separate One Frame panel requires native Wayland and one desktop per profile. Takeover does not block shell tools."
+  - "Tested on Linux x86_64. Driver and placement APIs can change with Hermes upgrades."
+capabilities:
+  provides_tools: []
+  provides_hooks: []
+  provides_middleware: []
+  requires_env: []

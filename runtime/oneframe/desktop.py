@@ -1,11 +1,9 @@
 """Run an agent host and its clients on a private One Frame display."""
 
 import argparse
-from contextlib import ExitStack
 import errno
 import json
 import os
-from pathlib import Path
 import secrets
 import select
 import shutil
@@ -15,8 +13,11 @@ import struct
 import subprocess
 import sys
 import time
+from contextlib import ExitStack
+from pathlib import Path
 
 from . import Display, panels
+from .hermes import Panel
 
 
 def authority(path):
@@ -35,6 +36,7 @@ def x11(display, width, height):
     authority(Path(env["XAUTHORITY"]))
     command = [
         "Xwayland",
+        "-noreset",  # A short readiness probe may disconnect before Openbox connects.
         "-geometry",
         f"{width}x{height}",
         "-nolisten",
@@ -103,6 +105,7 @@ def x11(display, width, height):
         if (
             subprocess.run(
                 ["xdotool", "get_desktop"],
+                check=False,
                 env=env,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
@@ -122,7 +125,7 @@ def listen(stack, path):
     return listener
 
 
-def serve(display, host, env, control, vnc, takeover, panel=None):
+def serve(display, host, env, control, vnc, takeover, panel=None, screen=None):
     """The control connection stays open for the duration of a CUA call."""
     viewer = None
     leases = set()
@@ -135,16 +138,21 @@ def serve(display, host, env, control, vnc, takeover, panel=None):
                 viewer = None
             clients = {c for c in clients if c.poll() is None}
             sockets = [control, *leases]
-            if vnc and (not viewer or env.get("DISPLAY")):
+            if screen:
+                screen.expire()
+                sockets.append(screen.socket)
+            if vnc and (not viewer or takeover or env.get("DISPLAY")):
                 sockets.append(vnc)
             for sock in select.select(sockets, [], [], 0.1)[0]:
                 if sock in leases:
                     # A second byte is not part of this single-call protocol.
                     leases.remove(sock)
                     sock.close()
+                elif screen and sock is screen.socket:
+                    screen.serve(bool(leases))
                 elif sock is vnc:
                     if not env.get("DISPLAY"):
-                        if leases and takeover:
+                        if takeover and (leases or viewer):
                             sock.accept()[0].close()
                             continue
                         # Inherit only the private Unix or loopback listener.
@@ -154,7 +162,10 @@ def serve(display, host, env, control, vnc, takeover, panel=None):
                             else "/dev/null"
                         )
                         cmd = ["wayvnc", "-C", config, "-R", "-e", "-x"]
-                        if not takeover and not panel:
+                        if takeover:
+                            viewer = panels.native_takeover(sock, cmd, env)
+                            continue
+                        if not panel:
                             cmd.append("-d")
                         viewer = subprocess.Popen(
                             [*cmd, str(sock.fileno())],
@@ -196,7 +207,11 @@ def serve(display, host, env, control, vnc, takeover, panel=None):
                     conn.settimeout(1)
                     try:
                         op = conn.recv(1)
-                        if op == b"m" and not (viewer and takeover):
+                        if screen and screen.token:
+                            conn.sendall(b"H")
+                        elif screen and op == b"C" and leases:
+                            screen.publish(conn)
+                        elif op == b"m" and not (viewer and takeover):
                             data = conn.recv(20, socket.MSG_WAITALL)
                             if len(data) == 20:
                                 command = struct.pack(
@@ -223,7 +238,7 @@ def serve(display, host, env, control, vnc, takeover, panel=None):
                                 display.step(0.1)
                             conn.sendall(b"1")
                             leases.add(conn)
-                    except OSError:
+                    except (OSError, ValueError, struct.error):
                         pass
                     finally:
                         if conn not in leases:
@@ -300,15 +315,18 @@ def run(args):
                 backend = listen(stack, root / "openclaw.rfb")
                 stack.enter_context(panels.bridge(vnc, backend.getsockname()))
                 vnc = backend
-        elif args.vnc or args.panel == "hermes":
+        elif args.vnc:
             vnc = listen(stack, root / "desktop.rfb")
             env["ONEFRAME_VNC"] = vnc.getsockname()
             print(f"One Frame VNC socket {vnc.getsockname()}", file=sys.stderr)
-        if args.panel == "hermes":
-            stack.enter_context(panels.publish_hermes(env, vnc))
+        screen = (
+            Panel(stack, display, env, args.width, args.height)
+            if args.panel == "hermes"
+            else None
+        )
         host = subprocess.Popen(args.command, env=env)
         return serve(
-            display, host, env, control, vnc, args.vnc == "takeover", args.panel
+            display, host, env, control, vnc, args.vnc == "takeover", args.panel, screen
         )
 
 
@@ -349,6 +367,8 @@ def main():
         args.panel != "openclaw" or not 1 <= args.panel_port <= 65535
     ):
         parser.error("--panel-port requires --panel openclaw and a valid port")
+    if args.panel == "hermes" and not args.native:
+        parser.error("The Hermes One Frame panel requires --native")
     if args.panel == "hermes" and not os.getenv("HERMES_HOME"):
         parser.error("Set HERMES_HOME to the profile for the Hermes panel")
     if args.command[:1] == ["--"]:
@@ -388,8 +408,6 @@ def main():
             ],
             env,
         )
-    if args.panel == "hermes" and os.getsid(0) != os.getpid():
-        os.setsid()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     return run(args)
 

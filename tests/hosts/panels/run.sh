@@ -15,7 +15,28 @@ if [[ ${1:-} != --inside ]]; then
         : "${OF_PLUGIN:?path to the One Frame OpenClaw plugin}"
         oneframe-desktop --native --panel openclaw -- bash "$PWD/run.sh" --inside openclaw ;;
       hermes)
-        : "${OF_HERMES_SRC:?path to hermes-bots sources}" "${HERMES_PYTHON:?Hermes Python}"
+        : "${HERMES_PYTHON:?Hermes Python}" "${CUA_BINARY:?CUA Driver}"
+        export HERMES_CUA_DRIVER_CMD="$CUA_BINARY" CUA_DRIVER_RS_TELEMETRY_ENABLED=0
+        export HERMES_INTERACTIVE=0
+        mkdir "$HERMES_HOME/plugins"
+        cp -R "${OF_HERMES_PLUGIN:-../../../plugins/hermes/oneframe}" "$HERMES_HOME/plugins/oneframe"
+        cat > "$HERMES_HOME/config.yaml" <<'YAML'
+bot_desktop:
+  auto_start: false
+  placement: gateway
+plugins:
+  enabled: [oneframe]
+  isolation: in_process
+computer_use:
+  backend: oneframe
+terminal:
+  backend: local
+agent:
+  image_input_mode: native
+model:
+  default: gpt-4o
+  provider: openai
+YAML
         oneframe-desktop --native --panel hermes -- bash "$PWD/run.sh" --inside hermes ;;
       *) echo "Usage: run.sh openclaw|hermes" >&2; exit 2 ;;
     esac
@@ -38,7 +59,15 @@ PY
 if [[ $2 = openclaw ]]; then
     node openclaw.mjs
 else
-    "$HERMES_PYTHON" "$ONEFRAME_HERMES_ADAPTER" --script hermes_panel.py "$PWD/hermes.mjs"
+    "$HERMES_PYTHON" hermes_panel.py "$PWD/hermes.mjs"
+fi
+for _ in {1..50}; do
+    kill -0 "$pid" 2>/dev/null || break
+    sleep .1
+done
+if kill -0 "$pid" 2>/dev/null; then
+    echo "No submission" >&2
+    exit 1
 fi
 wait "$pid"
 test "$(cat "$HOME/proof")" = v

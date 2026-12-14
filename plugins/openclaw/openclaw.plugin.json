@@ -1,11 +1,23 @@
 {
   "id": "oneframe",
   "name": "One Frame",
-  "categories": ["computer-use"],
-  "activation": { "onStartup": true },
+  "categories": [
+    "computer-use"
+  ],
+  "activation": {
+    "onStartup": true
+  },
   "configSchema": {
     "type": "object",
-    "properties": { "isolatedChromium": { "type": "string", "minLength": 1 } },
+    "properties": {
+      "isolatedChromium": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Optional absolute path to Chromium for isolated browser actions. Omit to use CUA."
+      }
+    },
     "additionalProperties": false
-  }
+  },
+  "version": "0.1.0",
+  "description": "Use OpenClaw computer control on a private Linux desktop that renders on demand."
 }

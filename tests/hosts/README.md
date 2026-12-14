@@ -16,12 +16,24 @@ result-desktop/bin/oneframe-desktop --native -- python3 tests/hosts/run.py \
 
 Omit `--native` to repeat on X11. Pass only the arguments for the framework you want to test. Add `--input` on X11 to submit the test form. This checks the focused PID before typing. The Hermes input test requires an interactive terminal and asks for individual approval. The OpenClaw worker test talks to the desktop worker directly and must run on a disposable private display.
 
+### Hermes provider and takeover
+
+Use a tagged Hermes release that reports version 1.0.4 or later. A source archive without version metadata can report 0.0.0. Run the official checks in the Hermes environment.
+
+```sh
+hermes plugins validate --install-deps plugins/hermes/oneframe
+result-desktop/bin/oneframe-desktop --native --vnc takeover -- python3 tests/hosts/run.py \
+  --hermes-python "$HERMES_PYTHON" --driver "$CUA_BINARY" --takeover
+```
+
+This loads the manifest and provider from a temporary profile, compares the four original Hermes function identities before and after registration and capture, rejects mismatched session variables, and checks that a viewer blocks capture and window listing. An aborted RFB handshake must return control to the provider. Omit `--native` to test X11. The ordinary VNC suite tests a completed connection and form submission.
+
 ## Results on Linux x86-64 under WSL2
 
 | Test | Result |
 | --- | --- |
 | OpenClaw 2026.12.11 Gateway worker | Matched the stock provider's 38 advertised actions, feature flags, targets, observation types and delivery modes. |
-| Hermes f53fea45 | Matched public backend method signatures. The real provider loader selected One Frame and the `computer_use` dispatcher returned a multimodal image. |
+| Hermes 1.0.4 | Matched public backend method signatures. The real provider loader selected One Frame and the `computer_use` dispatcher returned a multimodal image. |
 | Native Wayland and X11 | Both hosts listed the GTK window and captured it. OpenClaw also queried the accessibility tree, cursor, applications, recording state and window state. |
 | X11 input | Yad submitted `OPENCLAW` and `HERMES`. The Hermes test used AT-SPI text input and foreground Return. A separate click on the GTK entry activated it and closed the dialog. |
 | OpenClaw trajectory | Recorded text input, replayed it and checked both insertions in GTK. Video file contents were not validated. |
@@ -40,25 +52,27 @@ nix run .#action-tests -- "$OPENCLAW_PACKAGE"
 
 ## Web panels
 
-Use a disposable local environment with no account credentials. Set `OF_DEPS` to an absolute directory containing the following npm dependencies, and `OF_HERMES_SRC` to the original Hermes component directory. The Hermes interpreter needs dashboard dependencies including FastAPI, uvicorn, websockets and Pillow.
+Use a disposable local environment with no account credentials. Set `OF_DEPS` to an absolute directory containing the following npm dependencies. Set `CUA_BINARY` to the absolute path of the Linux CUA Driver. The Hermes interpreter needs dashboard dependencies including FastAPI, uvicorn, websockets and Pillow.
 
 ```sh
 export OF_DEPS="$(mktemp -d)"
 npm install --prefix "$OF_DEPS" --ignore-scripts openclaw@2026.12.11 playwright-core@1.66.0 \
-  esbuild@0.28.2 react@19.3.1 react-dom@19.3.1 nanostores@1.5.5 @nanostores/react@2.0.1 @novnc/novnc@1.7.0
-export OF_HERMES_SRC=/path/to/hermes-agent/apps/desktop/src/plugins/hermes-bots
+  esbuild@0.28.2 react@19.3.1 react-dom@19.3.1
 export HERMES_PYTHON=/path/to/hermes/venv/bin/python
 nix build .#desktop -o result-desktop
-nix build .#hermes-panel -o result-hermes-panel
+nix build .#hermes -o result-hermes
+export OF_HERMES_PLUGIN="$(realpath result-hermes/share/hermes/plugins/oneframe)"
 nix build .#openclaw -o result-openclaw
 export OF_PLUGIN="$(realpath result-openclaw)"
-export PATH="$PWD/result-desktop/bin:$PWD/result-hermes-panel/bin:$PATH"
+export PATH="$PWD/result-desktop/bin:$PATH"
 nix build --inputs-from . nixpkgs#chromium -o result-chromium
 export OF_CHROMIUM="$PWD/result-chromium/bin/chromium"
 nix develop -c bash tests/hosts/panels/run.sh openclaw
 nix develop -c bash tests/hosts/panels/run.sh hermes
 ```
 
-The OpenClaw test starts the actual gateway, loads the packaged Control UI with a temporary token, and opens the gateway's desktop control route. The Hermes test mounts upstream BotScreenPane, screen-state and screen-connection using a small [test shell](panels/sdk.jsx) in Chromium. It connects the pane to real display RPC handlers, single-use tickets, a local dashboard WebSocket router and the viewer lease. The shell supplies profile routing, UI primitives and translation keys. It does not run the whole Electron application.
+The OpenClaw test starts the actual gateway, loads the packaged Control UI with a temporary token, and opens the gateway's desktop control route.
 
-Both tests checked the native Wayland client PID and focus with DISPLAY unset, saw the fixture on a 1280 × 720 canvas, typed v and pressed Enter through the viewer. Yad returned v. Hermes also returned a JPEG thumbnail and completed Take over and Hand back. The tests use temporary profiles and shut down the wrapped process on exit.
+The [Hermes Chromium test](panels/hermes.mjs) renders the plugin with a minimal Desktop SDK shell. It sends requests through the real Hermes dashboard using FastAPI TestClient and exercises CUA through `computer_use`. It checks authentication, screenshot reuse, read-only preview, exclusive input, handback and resumed capture. It does not launch Electron or test desktop plugin discovery.
+
+Both tests check the native Wayland window PID and focus with DISPLAY unset. The GTK entry must return `v` after browser keyboard input. Temporary profiles are removed on exit.

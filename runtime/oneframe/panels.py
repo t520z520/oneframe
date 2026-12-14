@@ -1,9 +1,12 @@
 """Publish an existing One Frame display to a host's viewer."""
 
-import fcntl
 import os
 import secrets
+import select
 import socket
+import subprocess
+import sys
+import threading
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
@@ -36,64 +39,68 @@ def openclaw(stack, env, root, port):
     return listener
 
 
-def start_time():
-    # Match the Linux psutil.Process.create_time used by Hermes for PID reuse.
-    boot = next(
-        row
-        for row in Path("/proc/stat").read_text().splitlines()
-        if row.startswith("btime ")
-    )
-    ticks = Path("/proc/self/stat").read_text().rsplit(")", 1)[1].split()[19]
-    return int(boot.split()[1]) + int(ticks) / os.sysconf("SC_CLK_TCK")
+def _relay(peer, server):
+    while True:
+        ready, _, _ = select.select([peer, server], [], [])
+        for src in ready:
+            buf = src.recv(65536)
+            if not buf:
+                return
+            (server if src is peer else peer).sendall(buf)
 
 
-@contextmanager
-def publish_hermes(env, listener):
-    profile = Path(env["HERMES_HOME"])
-    if not profile.is_absolute():
-        raise ValueError("Set HERMES_HOME to an absolute profile directory")
-    state = profile / "bot-desktop"
-    state.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if (
-        state.is_symlink()
-        or state.stat().st_uid != os.getuid()
-        or state.stat().st_mode & 0o077
-    ):
-        raise PermissionError("Hermes bot-desktop must be private (0700)")
-    with ExitStack() as cleanup:
-        with (state / "start.lock").open("a+") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            keys = (
-                "DISPLAY",
-                "WAYLAND_DISPLAY",
-                "CUA_DRIVER_RS_ENABLE_WAYLAND",
-                "ONEFRAME_PANEL",
-                "XAUTHORITY",
-                "XDG_RUNTIME_DIR",
-                "DBUS_SESSION_BUS_ADDRESS",
-                "XDG_SESSION_TYPE",
-                "GDK_BACKEND",
-                "QT_QPA_PLATFORM",
-                "ONEFRAME_CONTROL",
-                "ONEFRAME_DISPLAY",
+def native_takeover(listener, cmd, env):
+    """Tie a takeover lease to the peer, including an aborted RFB handshake.
+
+    WayVNC -e may stay alive when a client disconnects before authentication.
+    Give this process exactly one pending connection and unlink its listener
+    before launch. The public socket stays with the launcher for the next user.
+    """
+    with ExitStack() as stack:
+        peer = stack.enter_context(listener.accept()[0])
+        server = stack.enter_context(socket.socket(socket.AF_UNIX))
+        with socket.socket(socket.AF_UNIX) as backend:
+            path = Path(env["XDG_RUNTIME_DIR"]) / "takeover.rfb"
+            backend.bind(str(path))
+            try:
+                backend.listen(1)
+                server.connect(str(path))
+            finally:
+                path.unlink()
+            fd = backend.fileno()
+            child = subprocess.Popen(
+                [*cmd, str(fd)],
+                pass_fds=(fd,),
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=sys.stderr,
             )
-            lines = [f"{k}={env[k]}" for k in keys if k in env]
-            if any("\n" in line or "\r" in line for line in lines):
-                raise ValueError("Invalid desktop environment")
-            private(state / "env", "\n".join(lines) + "\n", cleanup)
-            sock = state / "rfb.sock"
-            sock.symlink_to(listener.getsockname())
-            cleanup.callback(sock.unlink, missing_ok=True)
-            private(state / "launcher.pid", f"{os.getpid()} {start_time()}\n", cleanup)
-        yield
+
+        def forward():
+            with peer, server:
+                try:
+                    peer.settimeout(8)
+                    server.settimeout(8)
+                    _relay(peer, server)
+                except OSError:
+                    pass
+                finally:
+                    child.terminate()
+
+        try:
+            threading.Thread(target=forward, daemon=True).start()
+        except BaseException:
+            child.kill()
+            child.wait()
+            raise
+        stack.pop_all()  # The relay now owns both connections.
+        return child
 
 
 def vnc_password_only(peer, path):
     """OpenClaw prefers Apple Remote Desktop if both ARD and VncAuth are offered.
     Keep the challenge, response and authentication result end-to-end.
     """
-    import select
-
     with peer, socket.socket(socket.AF_UNIX) as server:
         try:
             server.settimeout(8)
@@ -113,21 +120,13 @@ def vnc_password_only(peer, path):
             if peer.recv(1) != b"\x02":
                 return
             server.sendall(b"\x02")
-            while True:
-                ready, _, _ = select.select([peer, server], [], [])
-                for src in ready:
-                    buf = src.recv(65536)
-                    if not buf:
-                        return
-                    (server if src is peer else peer).sendall(buf)
+            _relay(peer, server)
         except OSError:
             return
 
 
 @contextmanager
 def bridge(listener, path):
-    import threading
-
     slots = threading.BoundedSemaphore(8)
     stopped = threading.Event()
 

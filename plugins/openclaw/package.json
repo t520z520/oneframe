@@ -1,9 +1,33 @@
 {
-  "name": "@oneframe/openclaw",
+  "name": "@t520z520/oneframe",
   "version": "0.1.0",
-  "private": true,
-  "openclaw": { "extensions": ["./plugin.mjs"] },
+  "description": "Use OpenClaw computer control on a private Linux desktop that renders on demand.",
+  "license": "MIT",
+  "author": "t520z520",
+  "homepage": "https://github.com/t520z520/oneframe/tree/main/plugins/openclaw",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/t520z520/oneframe.git",
+    "directory": "plugins/openclaw"
+  },
+  "bugs": { "url": "https://github.com/t520z520/oneframe/issues" },
+  "keywords": ["openclaw", "openclaw-plugin", "computer-use", "wayland", "oneframe"],
   "type": "module",
-  "exports": "./index.ts",
-  "engines": { "node": ">=24" }
+  "os": ["linux"],
+  "engines": { "node": ">=24.16.0 <25 || >=26.1.0" },
+  "files": ["openclaw.plugin.json", "plugin.mjs", "host.mjs", "browser.mjs", "index.ts"],
+  "exports": { ".": "./index.ts", "./plugin": "./plugin.mjs" },
+  "peerDependencies": { "openclaw": "2026.12.11" },
+  "peerDependenciesMeta": { "openclaw": { "optional": true } },
+  "openclaw": {
+    "extensions": ["./plugin.mjs"],
+    "compat": { "pluginApi": "2026.12.11" },
+    "build": { "openclawVersion": "2026.12.11" },
+    "install": {
+      "clawhubSpec": "clawhub:@t520z520/oneframe",
+      "defaultChoice": "clawhub",
+      "minHostVersion": ">=2026.12.11"
+    },
+    "release": { "publishToClawHub": true, "publishToNpm": false }
+  }
 }

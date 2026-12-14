@@ -1,70 +1,75 @@
-"""Use the real profile RPC and the dashboard's single-use ticket endpoint."""
+"""Feed the SDK test shell from the actual authenticated Hermes dashboard."""
 
 import json
-import socket
 import subprocess
 import sys
-import threading
-import time
 
-import uvicorn
-from fastapi import FastAPI
-from hermes_cli.web_routers.display import router
-from hermes_cli.web_server import app
-from tui_gateway import server
+from fastapi.testclient import TestClient
+from hermes_cli import web_server
+from tools.computer_use.tool import handle_computer_use, release_computer_use_session
 
-
-def rpc(method, **params):
-    response = server.handle_request(
-        dict(jsonrpc="2.0", id=2, method=method, params=params)
-    )
-    if "error" in response:
-        raise RuntimeError(response["error"])
-    return response["result"]
-
-
+app = web_server.app
 app.state.bound_host = "127.0.0.1"
-test = FastAPI()
-test.include_router(router)
+client = TestClient(app, base_url="http://127.0.0.1")
+url = "/api/plugins/oneframe/screen"
+assert client.post(url, json={"op": "agent"}).status_code == 401
+client.headers["X-Hermes-Session-Token"] = web_server._SESSION_TOKEN
 
 
-@test.get("/")
-def document():
-    from fastapi.responses import HTMLResponse
+def post(**data):
+    res = client.post(url, json=data)
+    assert res.status_code == 200, (res.status_code, res.text[:250])
+    assert "no-store" in res.headers["cache-control"]
+    return res.json()
 
-    return HTMLResponse("<body></body>")
+
+def call(action):
+    res = handle_computer_use({"action": action}, session_id="panel-test")
+    return json.loads(res) if isinstance(res, str) else res
 
 
-sock = socket.socket()
-sock.bind(("127.0.0.1", 0))
-port = sock.getsockname()[1]
-svc = uvicorn.Server(uvicorn.Config(test, access_log=False, log_level="warning"))
-thread = threading.Thread(target=svc.run, kwargs={"sockets": [sock]}, daemon=True)
-thread.start()
-for _ in range(100):
-    if svc.started:
-        break
-    time.sleep(0.05)
-assert svc.started
-status = rpc("display.status")
-assert status["installed"] and status["running"], status.get("missing")
-assert rpc("display.thumbnail")["data_url"].startswith("data:image/jpeg;base64,")
-try:
-    proc = subprocess.Popen(
-        ["node", sys.argv[1]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
-    )
-    print(json.dumps({"port": port}), file=proc.stdin, flush=True)
+first = post(op="agent")
+assert not first.get("frame") and first.get("session"), first
+image = call("capture")
+assert image.get("_multimodal"), str(image)[:200]
+capture = post(op="agent")
+assert capture["frame"].startswith("data:image/"), list(capture)
+assert capture["frame"].split(",")[1] in str(image["content"])
+assert (
+    post(op="agent", serial=capture["serial"], session=first["session"])["frame"]
+    is None
+)
+print("Agent View matches real Hermes tool output", file=sys.stderr)
+released = 0
+with subprocess.Popen(
+    ["node", sys.argv[1]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+) as proc:
     for line in proc.stdout:
-        method, params = json.loads(line)
-        assert method in (
-            "display.status",
-            "display.observe",
-            "display.lease.acquire",
-            "display.lease.release",
-        )
-        result = rpc(method, **params)
+        data = json.loads(line)
+        result = post(**data)
+        assert "error" not in result, result.get("error")
+        if data["op"] == "take" and result.get("token"):
+            session = first["session"]
+            assert "error" in post(op="take", session=session)
+            assert "error" in post(op="live", session=session)
+            assert "error" in post(op="agent")
+            assert "error" in post(op="release", session=session, token="wrong")
+            assert "human has control" in str(call("capture")).lower()
+        if data["op"] == "release" and not result.get("error"):
+            assert "error" in post(
+                op="live", session=first["session"], token=data["token"]
+            )
+            assert not post(op="agent").get("frame")
+            released += 1
+            if released == 1:
+                captured = call("capture")
+                assert captured.get("_multimodal") or captured.get(
+                    "screen_unchanged"
+                ), str(captured)[:250]
+                assert post(op="agent").get("frame")
+
         print(json.dumps(result), file=proc.stdin, flush=True)
     assert proc.wait(timeout=10) == 0
-finally:
-    svc.should_exit = True
-    thread.join(timeout=3)
+assert released == 2
+release_computer_use_session("panel-test")
+print("Session closed", file=sys.stderr)

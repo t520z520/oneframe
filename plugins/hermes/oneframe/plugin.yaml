@@ -1,0 +1,13 @@
+name: oneframe
+version: "0.2.0"
+description: Run Hermes computer_use on an explicitly launched, on-demand One Frame display.
+author: t520z520
+homepage: https://github.com/t520z520/oneframe
+requires_hermes: ">=1.0.4"
+platforms: [linux]
+kind: exclusive
+capabilities:
+  provides_tools: []
+  provides_hooks: []
+  provides_middleware: []
+  requires_env: []

@@ -67,7 +67,6 @@
               fi
               export XDG_DATA_DIRS="${pkgs.at-spi2-core}/share:''${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
               export LD_LIBRARY_PATH="${cuaLibraries pkgs}''${LD_LIBRARY_PATH:+:}''${LD_LIBRARY_PATH:-}"
-              export ONEFRAME_HERMES_ADAPTER="${./plugins/hermes/wayland.py}"
               export ONEFRAME_IMAGE_PYTHON="${pkgs.python3.withPackages (ps: [ ps.pillow ])}/bin/python3"
               exec ${self.packages.${system}.runtime}/bin/oneframe-desktop "$@"
             '';
@@ -76,7 +75,7 @@
             name = "oneframe-hermes";
             runtimeInputs = [ self.packages.${system}.desktop ];
             text = ''
-              exec oneframe-desktop --native --panel hermes -- "''${HERMES_PYTHON:?Set HERMES_PYTHON}" ${./plugins/hermes/wayland.py} "$@"
+              exec oneframe-desktop --native --panel hermes -- "''${HERMES_PYTHON:?Set HERMES_PYTHON}" -m hermes_cli.main "$@"
             '';
           };
           action-tests = pkgs.writeShellApplication {
@@ -92,7 +91,7 @@
           };
           openclaw = pkgs.runCommand "oneframe-openclaw" {} ''
             mkdir -p "$out"
-            cp ${./plugins/openclaw}/{package.json,index.ts,browser.mjs,plugin.mjs,openclaw.plugin.json} "$out/"
+            cp ${./plugins/openclaw}/{package.json,README.md,LICENSE,index.ts,browser.mjs,host.mjs,plugin.mjs,openclaw.plugin.json} "$out/"
           '';
           hermes = pkgs.python3Packages.buildPythonPackage {
             pname = "oneframe-hermes";
@@ -102,7 +101,10 @@
             build-system = [ pkgs.python3Packages.setuptools ];
             dependencies = [ self.packages.${system}.runtime ];
             postInstall = ''
-              install -Dm644 __init__.py "$out/share/hermes/plugins/oneframe/__init__.py"
+              dest="$out/share/hermes/plugins/oneframe"
+              install -Dm644 -t "$dest" oneframe/{__init__.py,provider.py,plugin.yaml,README.md}
+              install -Dm644 -t "$dest/desktop" oneframe/desktop/plugin.js
+              install -Dm644 -t "$dest/dashboard" oneframe/dashboard/{manifest.json,plugin_api.py}
             '';
             pythonImportsCheck = [ "oneframe_hermes" ];
           };

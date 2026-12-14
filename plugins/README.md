@@ -21,9 +21,9 @@ Run the launcher in the foreground. An already-running gateway will keep its old
 
 ## OpenClaw
 
-Tested with the npm distribution of OpenClaw 2026.12.11 and its bundled CUA SDK 0.37.0. Use the same distribution for the CLI and Gateway worker. The plugin loads that version's bundled extension from its installed path. A host layout change can break this integration.
+Tested with the npm distribution of OpenClaw 2026.12.11 and its bundled CUA SDK 0.37.0. Use the same distribution for the CLI and Gateway worker. The public computer-use SDK registers providers and parses requests. It has no factory for the bundled CUA provider. [The host adapter](openclaw/host.mjs) checks the host and bundled extension identities, checks the build version and reads the declared entry point before calling the extension's registration function. It never writes to the OpenClaw installation. This still depends on the npm distribution's internal directory layout. An incompatible package fails registration.
 
-Run `realpath result-openclaw` and use the printed directory below. Merge these keys into your profile, preserving other entries and allowed plugins. Keep the Nix output link so the store path stays available.
+For a release archive, follow the [package instructions](openclaw/README.md) and omit `plugins.load.paths`. For local Nix builds, run `realpath result-openclaw` and use the printed directory below. Merge these keys into your profile, preserving other entries and allowed plugins. Keep the Nix output link so the store path stays available.
 
 ```json
 {
@@ -35,7 +35,7 @@ Run `realpath result-openclaw` and use the printed directory below. Merge these 
       "cua-computer": { "enabled": false }
     }
   },
-  "desktop": { "host": { "managed": false } }
+  "desktop": { "host": { "enabled": false, "managed": false } }
 }
 ```
 
@@ -46,23 +46,31 @@ result-desktop/bin/oneframe-desktop --native -- openclaw gateway run
 
 The two providers register the same commands. Enable only one. The One Frame plugin forwards the stock provider's risk policy, availability checks, execution IDs and frame references. Host tool allowlists and approval requirements still apply.
 
+### Check a ClawHub release
+
+Run `bash plugins/openclaw/check-release.sh` from the repository root with Node 24.22.3, npm and the ClawHub CLI (tested with 0.28.0). It checks the archive file list, entry point and version metadata, then runs the ClawHub dry run. The script never uploads. A dirty checkout uses a placeholder SHA. Rebuild from a clean, published commit before release. Confirm that the publisher controls the package scope, review the access disclosures and test the resulting archive in a disposable profile. The ClawHub source path is `plugins/openclaw` in `t520z520/oneframe`.
+
 ## Hermes
 
-Install Hermes with its computer-use dependencies and a working CUA binary. Tested with [Hermes f53fea45](https://github.com/NousResearch/hermes-agent/tree/f53fea45ee6e5a74cd44d80b1ee448a0a74877dd) and cua-driver 0.73.1. Install the provider into a fresh profile or an unused plugin directory.
+Use [Hermes 1.0.4](https://github.com/NousResearch/hermes-agent/tree/v1.0.4) or newer with its computer-use dependencies. Tested on Linux x86_64 with CUA Driver 0.73.1. The [standalone provider](hermes/oneframe/README.md) registers through `ctx.register_computer_use_provider`. The plugin, default launcher and standalone VNC modes do not patch Hermes. Install the provider into a fresh profile or an unused plugin directory.
 
 ```sh
 profile="${HERMES_HOME:-$HOME/.hermes}"
 mkdir -p "$profile/plugins"
-ln -sT "$(realpath result-hermes/share/hermes/plugins/oneframe)" "$profile/plugins/oneframe"
+test ! -e "$profile/plugins/oneframe" && cp -RT result-hermes/share/hermes/plugins/oneframe "$profile/plugins/oneframe"
 ```
 
 Merge the following into the active profile's `config.yaml`.
 
 ```yaml
+plugins:
+  enabled: [oneframe]
+  isolation: in_process
 computer_use:
   backend: oneframe
 bot_desktop:
   auto_start: false
+  placement: gateway
 ```
 
 ```sh
@@ -73,6 +81,12 @@ Hermes must allow in-process user providers. The provider checks the resolved de
 
 For X11 applications, omit `--native`. When CUA reports that background keyboard delivery is unavailable, use foreground delivery after verifying the intended window. An accessibility activation can submit a GTK entry even when a mouse click would only focus it.
 
+### Catalog review
+
+The installable subdirectory is `plugins/hermes/oneframe`. It includes the manifest, registration, backend and disclosures. It also includes the Desktop entry point and dashboard route. The Python helper is packaged separately. See [the catalog rules](https://github.com/NousResearch/hermes-agent/blob/main/plugin-catalog/README.md) and [the entry template](hermes/catalog.yaml.in). The plugin is not listed yet.
+
+Run `hermes plugins validate --install-deps plugins/hermes/oneframe` from the repository root. Read the private import warnings before each release. After the reviewed commit is on the default branch, substitute its full 40-character SHA for `@COMMIT@` in the template. The upstream PR contains only `plugin-catalog/oneframe.yaml`. The entry must identify the published commit containing the reviewed plugin.
+
 ## Preview and human control
 
 Add `--vnc preview` or `--vnc takeover` before `--`. The launcher prints a private Unix socket path and exports `ONEFRAME_VNC` to the host. Connect a Unix-socket-capable VNC client. No TCP listener is created. Keep the socket private because local access grants screen access.
@@ -81,7 +95,7 @@ Preview is read-only. Takeover rejects new plugin operations while the viewer is
 
 ## Web panels
 
-Both panels support native Wayland through WayVNC. The two hosts use different authentication and control protocols. Run one host per display. A connected viewer can keep capturing frames and increase CPU use. Close the panel when observation is no longer needed.
+Run one host per display. OpenClaw uses WayVNC. Hermes uses its authenticated dashboard API to fetch individual images. Live viewing increases CPU use in both hosts.
 
 ### OpenClaw Control UI
 
@@ -108,19 +122,26 @@ Open the authenticated Control UI at `/focus/desktop/source/gateway` to watch, o
 
 The desktop is an external source to OpenClaw. Its normal viewer permissions apply. Pause agent work before manual input. This mode does not provide the exclusive lock of `--vnc takeover`.
 
-### Hermes Bot Screen
+### Hermes Desktop
 
-Use a dedicated local profile. Stop its existing managed desktop before launching One Frame. Set `bot_desktop.auto_start: false`, `bot_desktop.placement: gateway`, and `bot_desktop.geometry: 1280x720` in the profile. Use the same profile for the host and the pane.
+Install and configure [the Hermes plugin](#hermes) first. Preserve existing entries in `plugins.enabled`. Use the same dedicated profile for the gateway, dashboard and Desktop. The gateway must run inside the session. Stop any previous gateway for that profile first.
 
 ```sh
-export HERMES_HOME="$HOME/.hermes"
+export HERMES_HOME="${HERMES_HOME:-$HOME/.hermes}"
 export HERMES_PYTHON="/absolute/path/to/hermes/venv/bin/python"
 nix run .#hermes-panel -- gateway run
 ```
 
-Open **Bot Screen** in Hermes Desktop. **Take over** and **Hand back** use the original viewer lease. The dashboard authenticates viewers with single-use tickets and filters RFB input. One Frame publishes its real launcher PID, start time, Wayland environment and private RFB socket under `$HERMES_HOME/bot-desktop`. It refuses to overwrite an existing registration. Keep this directory private. A local process with access to the Unix socket can bypass the web viewer.
+For a CLI session, use `nix run .#desktop -- --native --panel hermes -- hermes` with the same `HERMES_HOME`. Enable **One Frame** in Hermes Desktop's plugin settings and open **One Frame** in the sidebar. The built-in Bot Screen still manages the stock desktop. One Frame leaves its launcher and RPC handlers unchanged.
 
-Hermes f53fea45 normally requires DISPLAY and captures thumbnails via Xlib. The [launcher adapter](hermes/wayland.py) wraps status, environment, running-state and thumbnail functions inside the Hermes process. It checks the published sockets and uses grim for JPEG thumbnails. Run the process handling display RPCs through this adapter. Separately launched processes keep upstream behavior. This integration depends on Hermes internals. Launch through One Frame each time. The upstream Start button still launches the stock desktop. Stopping the registered desktop ends the session and its wrapped command.
+| Mode | What happens |
+| --- | --- |
+| Agent View | Shows the last screenshot published by the provider and its capture time. Checks for changes without waking apps. An empty screen means there is no screenshot yet. |
+| Live Preview | Requests fresh PNGs while visible. Mouse and keyboard input stays disabled. |
+| Take Over | Gives one viewer exclusive control after the current action finishes. Retry if busy. Click the image to focus it. Mouse buttons, dragging, vertical scrolling, text keys and common navigation keys are supported. Clipboard sync and IME composition are unavailable. |
+| Hand Back | Releases held buttons, clears the image cache and returns to Agent View. A lost connection expires after ten seconds without a successful control poll. |
+
+Only grant dashboard access to trusted users. Anyone with access to this profile's panel can request control. The dashboard forwards requests over `$HERMES_HOME/oneframe/panel.sock`. The launcher allows one display per profile and opens no extra network port. Screenshots are held in memory. Takeover blocks new operations through the One Frame provider. Shell commands and other tools can still run. Standalone VNC and the panel are mutually exclusive.
 
 ## Isolated browser actions on Linux
 
@@ -145,4 +166,4 @@ The plugin uses CUA for window discovery and accessibility. It matches unique to
 
 ## Verification
 
-See the [host test instructions and coverage](../tests/hosts/README.md). The TypeScript `openSession()` and Python `open_session()` helpers remain available for standalone capture. Host registration lives in `plugin.mjs` and `hermes/__init__.py`.
+See the [host test instructions and coverage](../tests/hosts/README.md). The TypeScript `openSession()` and Python `open_session()` helpers remain available for standalone capture. Host registration lives in `plugin.mjs` and [the Hermes registration entry](hermes/oneframe/__init__.py).

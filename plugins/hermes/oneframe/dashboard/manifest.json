@@ -1,0 +1,8 @@
+{
+  "name": "oneframe",
+  "label": "One Frame",
+  "description": "View agent screenshots or control a private One Frame desktop",
+  "icon": "DeviceDesktop",
+  "version": "0.2.0",
+  "api": "plugin_api.py"
+}

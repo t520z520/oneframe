@@ -199,6 +199,42 @@ static int command(int fd, uint32_t mask, void *data) {
             finish_step(NULL);
         return 0;
     }
+    if (op == 'k') {
+        // A complete key stroke on the seat's stable keymap. Never leave a
+        // modifier pressed if the remote viewer disappears between messages.
+        uint32_t args[3]; // Unicode scalar, XKB keysym (special keys), modifiers
+        if (read(fd, args, sizeof(args)) != sizeof(args)) return 0;
+        xkb_keysym_t sym = args[1] ? args[1] : xkb_utf32_to_keysym(args[0]);
+        struct xkb_keymap *map = fallback.keymap;
+        bool sent = false;
+        for (xkb_keycode_t code = 8; code <= xkb_keymap_max_keycode(map) && !sent; code++) {
+            for (uint32_t level = 0; level < 2; level++) {
+                const xkb_keysym_t *symbols;
+                if (xkb_keymap_key_get_syms_by_level(map, code, 0, level, &symbols) != 1
+                        || symbols[0] != sym) continue;
+                struct timespec now;
+                clock_gettime(CLOCK_MONOTONIC, &now);
+                uint32_t ms = now.tv_sec * 1000ULL + now.tv_nsec / 1000000;
+                struct wlr_keyboard_modifiers mods = {0};
+                const char *names[] = {XKB_MOD_NAME_SHIFT, XKB_MOD_NAME_CTRL,
+                                       XKB_MOD_NAME_ALT, XKB_MOD_NAME_LOGO};
+                for (unsigned i = 0; i < 4; i++) {
+                    xkb_mod_index_t idx = xkb_keymap_mod_get_index(map, names[i]);
+                    if (idx < 32 && ((args[2] | level) & (1u << i))) mods.depressed |= 1u << idx;
+                }
+                wlr_seat_set_keyboard(seat, &fallback);
+                wlr_seat_keyboard_notify_modifiers(seat, &mods);
+                wlr_seat_keyboard_notify_key(seat, ms, code - 8, WL_KEYBOARD_KEY_STATE_PRESSED);
+                wlr_seat_keyboard_notify_key(seat, ms, code - 8, WL_KEYBOARD_KEY_STATE_RELEASED);
+                wlr_seat_keyboard_notify_modifiers(seat, &fallback.modifiers);
+                sent = true;
+                break;
+            }
+        }
+        puts(sent ? "{\"sent\":true}" : "{\"sent\":false}");
+        fflush(stdout);
+        return 0;
+    }
     if (op == 'm') {
         int32_t args[5]; // x, y, button (1..3), state, wheel orientation
         if (read(fd, args, sizeof(args)) != sizeof(args)) return 0;

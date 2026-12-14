@@ -34,6 +34,17 @@ def recv(n):
 
 assert lease() == b"1"
 preview = "--preview" in sys.argv
+if not preview and not os.getenv("DISPLAY"):
+    # WayVNC can outlive a peer that disconnects before RFB negotiation.
+    with connect("ONEFRAME_VNC") as viewer:
+        assert recv(12) == b"RFB 003.008\n"
+        assert lease() == b"H"
+    for _ in range(50):
+        if lease() == b"1":
+            break
+        time.sleep(.05)
+    else:
+        raise RuntimeError("Interrupted handshake retained the takeover lease")
 if "--form" in sys.argv:
     app = subprocess.Popen(["yad", "--entry", "--title=VNC-test"], stdout=subprocess.PIPE)
     time.sleep(.8)

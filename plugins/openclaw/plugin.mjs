@@ -162,9 +162,7 @@ async function pointer(p, screen, observation, signal) {
   });
 }
 import { BrowserSession } from "./browser.mjs";
-import { createRequire } from "node:module";
-import { realpathSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { loadHost } from "./host.mjs";
 import { connect } from "node:net";
 
 function inSession() {
@@ -247,14 +245,9 @@ export default {
       api.logger.warn("One Frame is inactive outside oneframe-desktop");
       return;
     }
-    const host = createRequire(realpathSync(process.argv[1]));
-    const sdk = host.resolve("openclaw/plugin-sdk/computer-use");
-    const cua = host(
-      resolve(dirname(sdk), "../extensions/cua-computer/index.js"),
-    ).default;
-    const { parseComputerActParamsJSON } = host(sdk);
+    const { cua, parseComputerActParamsJSON, requireFromHost } = loadHost();
     const path = api.pluginConfig?.isolatedChromium;
-    const browser = path && new BrowserSession(path, createRequire(sdk));
+    const browser = path && new BrowserSession(path, requireFromHost);
     let screen, observation;
     const views = new Map();
     function forget(executionId) {

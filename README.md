@@ -35,7 +35,7 @@ nix run .#desktop -- --native -- openclaw gateway run
 
 Native clients get [EGL and Mesa frame pacing](docs/api.md#client-frame-pacing) by default. Add `--no-pacing` before `--` to leave the application graphics settings alone. See the [paired hardware runs](benchmarks/README.md#integrated-native-runtime).
 
-Choose one host per session. Omit `--native` for X11 applications using Xwayland and Openbox. Add `--vnc preview` for a read-only local viewer. Use the [web panel launchers](plugins/README.md#web-panels) for OpenClaw Control UI or Hermes Bot Screen. See the [38-action test matrix](tests/hosts/actions.md) for the tested Linux configuration and known limitations.
+Choose one host per session. Omit `--native` for X11 applications using Xwayland and Openbox. Add `--vnc preview` for a read-only local viewer. Add `--vnc takeover` instead for manual control. Both VNC modes leave the host unchanged. The [web panel launchers](plugins/README.md#web-panels) support OpenClaw Control UI and a dedicated One Frame panel in Hermes Desktop. Its Agent View shows the last agent screenshot without requesting another frame. See the [38-action test matrix](tests/hosts/actions.md) for the tested Linux configuration and known limitations.
 
 ## When does it help?
 
@@ -54,3 +54,7 @@ The display exposes input, clipboard and capture protocols to all connected clie
 ## Development
 
 Run `nix flake check -L` to test the compositor, CLI and adapters. See the [build guide](docs/build.md) for individual packages and local development.
+
+## License
+
+[MIT](LICENSE)
