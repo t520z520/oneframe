@@ -79,7 +79,36 @@ def browser(backend, logpath, flags):
         ):
             env.pop(key, None)
         display = server = None
-        if backend == "oneframe":
+        if backend == "weston":
+            env.update(WAYLAND_DISPLAY="baseline", XDG_SESSION_TYPE="wayland")
+            seat = Path(__file__).resolve().parents[2] / "build/seat.so"
+            server = sp.Popen(
+                [
+                    "weston",
+                    "-B",
+                    "headless",
+                    "--renderer=pixman",
+                    "--shell=kiosk-shell.so",
+                    "--modules=" + str(seat),
+                    "--width=1024",
+                    "--height=768",
+                    "--no-config",
+                    "-S",
+                    "baseline",
+                    "-i",
+                    "0",
+                ],
+                env=env,
+                stdout=log,
+                stderr=log,
+            )
+            stack.callback(stop, server)
+            for _ in range(300):
+                if (tmp / "baseline").is_socket():
+                    break
+                time.sleep(0.01)
+            platform = ["--ozone-platform=wayland"]
+        elif backend in ("oneframe", "preview"):
             display = stack.enter_context(Display(1024, 768))
             server = display._server
             for key in ("XDG_RUNTIME_DIR", "WAYLAND_DISPLAY", "XDG_SESSION_TYPE"):
@@ -179,6 +208,33 @@ def browser(backend, logpath, flags):
             "Emulation.setDeviceMetricsOverride",
             dict(width=800, height=600, mobile=False, deviceScaleFactor=1),
         )
+        c.vnc = None
+        if backend == "preview":
+            path = str(tmp / "preview.sock")
+            c.vnc = sp.Popen(
+                ["wayvnc", "-C", "/dev/null", "-R", "-d", "-u", path],
+                env=env,
+                stdout=log,
+                stderr=log,
+            )
+            stack.callback(stop, c.vnc)
+            for _ in range(300):
+                if Path(path).is_socket():
+                    break
+                time.sleep(0.01)
+            c.viewer = sp.Popen(
+                [sys.executable, str(Path(__file__).with_name("viewer.py")), path],
+                stdout=sp.PIPE,
+                stderr=log,
+                bufsize=0,
+            )
+            stack.callback(stop, c.viewer)
+            if (
+                not select.select([c.viewer.stdout], [], [], 8)[0]
+                or not c.viewer.stdout.readline()
+            ):
+                raise RuntimeError("No WayVNC frames")
+            os.set_blocking(c.viewer.stdout.fileno(), False)
         yield c, display, server, info["product"]
         c.call("Browser.close", root=True)
         p.wait(timeout=5)
@@ -215,7 +271,7 @@ def trial(backend, case, i, sample, args):
     folder = args.out
     name = f"{case}-{backend}-{i}"
     flags = ["--no-sandbox"] if args.unsandboxed else []
-    if case == "cpu2d":
+    if case in ("cpu2d", "idle"):
         flags.append("--disable-gpu")
     with browser(backend, folder / (name + ".log"), flags) as (c, d, s, version):
         if d:
@@ -238,11 +294,18 @@ def trial(backend, case, i, sample, args):
         }
 
         def times():
-            return (cpu(c.process.pid), cpu(s.pid) if s else 0, time.process_time())
+            return (
+                cpu(c.process.pid),
+                cpu(s.pid) if s else 0,
+                time.process_time(),
+                cpu(c.vnc.pid) if c.vnc else 0,
+            )
 
         frame0 = c.js("framesPainted")
         start_stats = d.stats() if d else {}
         g0 = sample()
+        if c.vnc:
+            c.viewer.stdout.read()
         cpu0 = times()
         start = time.monotonic()
         latency, markers, hashes = [], [], []
@@ -257,6 +320,11 @@ def trial(backend, case, i, sample, args):
         time.sleep(max(0, start + args.seconds - time.monotonic()))
         elapsed = time.monotonic() - start
         cpu1 = times()
+        updates = (c.viewer.stdout.read() or b"").count(b"\n") if c.vnc else None
+        if c.vnc and case == "cpu2d" and updates < args.seconds:
+            raise RuntimeError("Stalled preview")
+        if c.vnc and c.viewer.poll() is not None:
+            raise RuntimeError("Lost preview")
         g1 = sample()
         frame1 = c.js("framesPainted")
         end_stats = d.stats() if d else {}
@@ -272,6 +340,8 @@ def trial(backend, case, i, sample, args):
             browser_pct=parts[0],
             display_pct=parts[1],
             controller_pct=parts[2],
+            vnc_pct=parts[3],
+            preview_frames=updates,
             gpu_pct=gpu_delta(g0, g1) if "D3D12" in (renderer or "") else None,
             gpu_start=g0,
             gpu_end=g1,
@@ -306,7 +376,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--backends",
         nargs="+",
-        choices=["oneframe", "xvfb", "headless", "headless-glx"],
+        choices=["weston", "preview", "oneframe", "xvfb", "headless", "headless-glx"],
         default=["oneframe", "xvfb", "headless"],
     )
     a = parser.parse_args()

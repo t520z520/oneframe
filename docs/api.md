@@ -24,7 +24,7 @@ Each Display has a private runtime directory and one server process. The parent 
 
 ## Frame scheduling
 
-The [server](../compositor/src/server.c) and [Python controller](../runtime/oneframe/__init__.py) communicate over private pipes. Only an explicit capture triggers composition. The C event loop waits for a new buffer or a deadline without polling the client. A changed scene gets a full Pixman redraw and fast lossless PNG encoding. Fast encoding trades larger files for less CPU time.
+The [server](../compositor/src/server.c) and [Python controller](../runtime/oneframe/__init__.py) communicate over private pipes. The Python controller requests composition explicitly. Wayland screen and window capture clients can also request frames. For Python observations, the C event loop waits for a new buffer or a deadline without polling the client. A changed scene gets a full Pixman redraw and fast lossless PNG encoding. Fast encoding trades larger files for less CPU time.
 
 A step releases callbacks on **all mapped surfaces**. The first buffer commit can come from an unrelated window. Use a single trusted app per display. The update flag confirms a commit during the wait, not that a task is complete. For a clock-driven client that submits on its own, a capture may change even if the flag is false.
 
@@ -38,3 +38,9 @@ A step releases callbacks on **all mapped surfaces**. The first buffer commit ca
 ```
 
 These rates are requested by the harness. They compare two schedules on One Frame. They do not measure another compositor, energy, GPU usage, or agent accuracy. Different runs may vary. The tests also exercise `weston-simple-damage` with rotating buffer transforms, idle captures, disconnects, timeouts and concurrent displays.
+
+## Wayland capture clients
+
+The compositor accepts `zwlr_screencopy_manager_v1` for the whole output and, on wlroots 0.19, `ext_image_copy_capture_manager_v1` for individual toplevels. A request releases the outstanding frame callbacks. The compositor schedules a copy after 16 ms when callbacks were released, or after 1 ms otherwise. These requests do not use the Python PNG cache or its 100 ms timeout. A slow application can miss that copy.
+
+Native windows initially overlap at the origin. Focus raises a window. Window capture draws its surface and subsurfaces even if another window covers it. Popup surfaces are separate windows. Use X11 mode for traditional decorations and window positioning.

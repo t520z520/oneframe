@@ -2,6 +2,27 @@
 
 This benchmark measures the cost of asking the same build of Chromium for one page screenshot per second. It runs locally on generated test pages. The comparison targets browser automation through CDP. Full desktop capture through One Frame's Pixman API has a different cost.
 
+## Native Wayland on WSL2
+
+[Raw trials](native.jsonl) cover Chromium 159.0.8154.58 with GPU acceleration disabled, Weston 16 headless with Pixman, and One Frame with and without a connected WayVNC viewer. Three rotating rounds of six seconds per case produced 108 verified PNGs at one per second. CPU is the median percentage of one logical core. Latency is the median across 18 captures per cell.
+
+| Page | Weston CPU | One Frame CPU | One Frame + preview CPU | Weston PNG | One Frame PNG | With preview PNG |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Animated Canvas | 17.76% | 3.09% | 12.93% | 61.7 ms | 92.5 ms | 149.1 ms |
+| Static dashboard | 3.92% | 2.26% | 2.09% | 37.6 ms | 122.2 ms | 122.8 ms |
+
+Animation callbacks fell from 60/s to 5.5/s between observations, with six distinct PNGs per trial. Continuous preview drove 31 callbacks/s and received 180 raw RFB updates in each six-second animation trial. The static page needed no further viewer updates after warm-up. Small differences between static trials may reflect noise.
+
+The preview column includes the WayVNC server and excludes the receiving client. Weston had no viewer. These runs measure the display and Chromium workload, excluding the agent, gateway, dashboard and model. They do not measure total deployment cost or compare two streaming servers. Other local tests ran during some trials. Repeat on a quiet target host before sizing a VPS.
+
+Use the project's development environment with Chromium on PATH and a regular user with sandbox support.
+
+```sh
+make all build/seat.so
+python3 -m benchmarks.chromium.run --out build/native --seconds 6 --repeats 3 --backends weston oneframe preview --cases cpu2d idle
+python3 -m benchmarks.chromium.report build/native/raw.jsonl
+```
+
 ## Reproduce
 
 From the repository root, build One Frame following the main README and install Chromium and Xvfb. On Debian the additional packages are `chromium xvfb fonts-dejavu-core`. Use a regular user with a working Chromium sandbox.

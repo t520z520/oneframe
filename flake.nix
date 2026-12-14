@@ -5,6 +5,11 @@
 
   outputs = { self, nixpkgs }:
     let
+      cuaLibraries = pkgs: pkgs.lib.makeLibraryPath (with pkgs; [
+        libxkbcommon libx11 libxi libxtst libxrandr libxcb libxfixes libxext
+        libxcomposite libxcursor libxkbfile libxrender libxinerama libxdamage
+        libglvnd wayland
+      ]);
       forLinux = nixpkgs.lib.genAttrs [ "x86_64-linux" "aarch64-linux" ];
     in {
       packages = forLinux (system:
@@ -41,9 +46,41 @@
             '';
             meta.mainProgram = "oneframed";
           };
+          desktop = pkgs.writeShellApplication {
+            name = "oneframe-desktop";
+            runtimeInputs = with pkgs; [ xwayland openbox xdotool dbus x11vnc wayvnc wtype grim wlrctl ];
+            text = ''
+              if [[ -z "''${FONTCONFIG_FILE:-}" && ! -f /etc/fonts/fonts.conf ]]; then
+                export FONTCONFIG_FILE="${pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; }}"
+              fi
+              export XDG_DATA_DIRS="${pkgs.at-spi2-core}/share:''${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+              export LD_LIBRARY_PATH="${cuaLibraries pkgs}''${LD_LIBRARY_PATH:+:}''${LD_LIBRARY_PATH:-}"
+              export ONEFRAME_HERMES_ADAPTER="${./plugins/hermes/wayland.py}"
+              export ONEFRAME_IMAGE_PYTHON="${pkgs.python3.withPackages (ps: [ ps.pillow ])}/bin/python3"
+              exec ${self.packages.${system}.runtime}/bin/oneframe-desktop "$@"
+            '';
+          };
+          hermes-panel = pkgs.writeShellApplication {
+            name = "oneframe-hermes";
+            runtimeInputs = [ self.packages.${system}.desktop ];
+            text = ''
+              exec oneframe-desktop --native --panel hermes -- "''${HERMES_PYTHON:?Set HERMES_PYTHON}" ${./plugins/hermes/wayland.py} "$@"
+            '';
+          };
+          action-tests = pkgs.writeShellApplication {
+            name = "oneframe-actions";
+            runtimeInputs = with pkgs; [ chromium nodejs_24 yad xdotool
+              (python3.withPackages (ps: [ ps.pygobject3 ])) self.packages.${system}.desktop ];
+            text = ''
+              export GI_TYPELIB_PATH="${pkgs.lib.makeSearchPath "lib/girepository-1.0" (with pkgs; [ gtk3 glib.out gobject-introspection pango.out gdk-pixbuf atk cairo harfbuzz ])}"
+              export ONEFRAME_TEST_PLUGIN="${self.packages.${system}.openclaw}"
+              export OF_FIXTURE_PYTHON="${pkgs.python3.withPackages (ps: [ ps.pygobject3 ])}/bin/python3"
+              exec oneframe-desktop --native -- python3 ${./tests/hosts}/actions.py "$@"
+            '';
+          };
           openclaw = pkgs.runCommand "oneframe-openclaw" {} ''
             mkdir -p "$out"
-            cp ${./plugins/openclaw}/{package.json,index.ts} "$out/"
+            cp ${./plugins/openclaw}/{package.json,index.ts,browser.mjs,plugin.mjs,openclaw.plugin.json} "$out/"
           '';
           hermes = pkgs.python3Packages.buildPythonPackage {
             pname = "oneframe-hermes";
@@ -52,6 +89,9 @@
             pyproject = true;
             build-system = [ pkgs.python3Packages.setuptools ];
             dependencies = [ self.packages.${system}.runtime ];
+            postInstall = ''
+              install -Dm644 __init__.py "$out/share/hermes/plugins/oneframe/__init__.py"
+            '';
             pythonImportsCheck = [ "oneframe_hermes" ];
           };
           default = self.packages.${system}.runtime;
@@ -78,7 +118,11 @@
           default = pkgs.mkShell {
             FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; };
             inputsFrom = [ packages.compositor ];
-            packages = [ pkgs.nodejs_24 pkgs.python3 packages.test-clients pkgs.weston pkgs.foot ];
+            packages = with pkgs; [ nodejs_24 python3 self.packages.${system}.test-clients weston foot
+              xwayland xauth openbox xterm xdotool xclip xwininfo xmessage xrandr
+              grim wtype wlrctl wl-clipboard wayvnc wayland-utils dbus at-spi2-core x11vnc yad ];
+            ONEFRAME_DATA = "${pkgs.at-spi2-core}/share";
+            ONEFRAME_CUA_LIBS = cuaLibraries pkgs;
           };
         });
 
@@ -87,6 +131,17 @@
           pkgs = nixpkgs.legacyPackages.${system};
           packages = self.packages.${system};
         in {
+          desktop = pkgs.runCommand "oneframe-desktop-test" {
+            nativeBuildInputs = [ packages.desktop pkgs.python3 pkgs.yad ];
+          } ''
+            export HOME="$TMPDIR"
+            export GSETTINGS_BACKEND=memory
+            for backend in --native ""; do
+              timeout 25 oneframe-desktop $backend --vnc takeover -- python3 ${./tests/hosts/vnc.py} --form
+              timeout 25 oneframe-desktop $backend --vnc preview -- python3 ${./tests/hosts/vnc.py} --form --preview
+            done
+            touch "$out"
+          '';
           adapters = pkgs.runCommand "oneframe-adapters" {
             nativeBuildInputs = [
               pkgs.nodejs_24 packages.test-clients packages.runtime
@@ -100,8 +155,13 @@
             touch "$out"
           '';
           integration = pkgs.runCommand "oneframe-integration" {
-            nativeBuildInputs = [ pkgs.python3 packages.test-clients ];
+            nativeBuildInputs = [
+              pkgs.python3 packages.test-clients pkgs.foot pkgs.wtype pkgs.wlrctl
+              pkgs.grim pkgs.wl-clipboard
+            ];
+            FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; };
           } ''
+            export HOME="$TMPDIR"
             cp -r ${self} source
             chmod -R u+w source
             cd source

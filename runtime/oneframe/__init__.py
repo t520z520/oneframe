@@ -97,7 +97,7 @@ class Display:
         return self.capture(), updated
 
     def close(self):
-        for proc in [*self._clients, self._server]:
+        for proc in [*reversed(self._clients), self._server]:
             if proc is None:
                 continue
             if proc.poll() is None:

@@ -2,6 +2,7 @@
   "name": "@oneframe/openclaw",
   "version": "0.1.0",
   "private": true,
+  "openclaw": { "extensions": ["./plugin.mjs"] },
   "type": "module",
   "exports": "./index.ts",
   "engines": { "node": ">=24" }

@@ -26,6 +26,7 @@ static struct wl_list surfaces;
 static uint64_t buffers, captures, callbacks, revision, encodes;
 static struct wl_event_source *deadline;
 static bool waiting;
+#include "desktop.h"
 
 // The controller sends a single outstanding request. Keep dispatching Wayland
 // traffic while the application prepares its next buffer.
@@ -94,6 +95,7 @@ static void toplevel(struct wl_listener *listener, void *data) {
     (void)listener;
     struct wlr_xdg_toplevel *top = data;
     top->base->data = wlr_scene_xdg_surface_create(&scene->tree, top->base);
+    if (top->base->data) track_view(top);
 }
 
 static void popup(struct wl_listener *listener, void *data) {
@@ -197,7 +199,63 @@ static int command(int fd, uint32_t mask, void *data) {
             finish_step(NULL);
         return 0;
     }
-    if (op == 'c') capture();
+    if (op == 'm') {
+        int32_t args[5]; // x, y, button (1..3), state, wheel orientation
+        if (read(fd, args, sizeof(args)) != sizeof(args)) return 0;
+        struct timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        uint32_t ms = now.tv_sec * 1000ULL + now.tv_nsec / 1000000;
+        motion(args[0], args[1], ms);
+        if (args[2] >= 1 && args[2] <= 3) {
+            struct wlr_pointer_button_event e = {
+                .time_msec = ms, .button = 0x110 + args[2] - 1,
+                .state = args[3] ? WL_POINTER_BUTTON_STATE_PRESSED : WL_POINTER_BUTTON_STATE_RELEASED
+            };
+            button(NULL, &e);
+        } else if (args[4] && args[3] >= -100 && args[3] <= 100) {
+            struct wlr_pointer_axis_event e = {
+                .time_msec = ms, .orientation = args[4] == 1 ?
+                    WL_POINTER_AXIS_VERTICAL_SCROLL : WL_POINTER_AXIS_HORIZONTAL_SCROLL,
+                .delta = args[3] * 15, .delta_discrete = args[3] * 120,
+                .source = WL_POINTER_AXIS_SOURCE_WHEEL,
+            };
+            axis(NULL, &e);
+        }
+        frame(NULL, NULL);
+        op = 'i';
+    }
+    if (op == 'f') {
+        uint32_t serial;
+        if (read(fd, &serial, sizeof(serial)) != sizeof(serial)) return 0;
+        struct view *v;
+        wl_list_for_each(v, &views, link) {
+            if (v->serial == serial) {
+                focus(v);
+                break;
+            }
+        }
+        op = 'i';
+    }
+    if (op == 'i') {
+        printf("{\"width\":%d,\"height\":%d,\"x\":%d,\"y\":%d,\"views\":[", viewport->output->width, viewport->output->height, (int)px, (int)py);
+        struct view *v;
+        bool first = true;
+        wl_list_for_each(v, &views, link) {
+            pid_t pid;
+            wl_client_get_credentials(wl_resource_get_client(v->top->base->resource), &pid, NULL, NULL);
+            printf("%s{\"id\":%u,\"pid\":%d,\"active\":%s,\"titleHex\":\"", first ? "" : ",",
+                   v->serial, (int)pid, v == active ? "true" : "false");
+            const unsigned char *title = (const unsigned char *)v->top->title;
+            if (title) for (int i = 0; title[i] && i < 4096; i++) printf("%02x", title[i]);
+            printf("\"");
+#ifdef WINDOW_CAPTURE
+            if (v->source.handle) printf(",\"identifier\":\"%s\"", v->source.handle->identifier);
+#endif
+            printf("}");
+            first = false;
+        }
+        puts("]}");
+    } else if (op == 'c') capture();
     else reply(0);
     fflush(stdout);
     return 0;
@@ -221,7 +279,7 @@ int main(int argc, char **argv) {
     wlr_subcompositor_create(display);
     wlr_viewporter_create(display);
     wlr_data_device_manager_create(display);
-    wlr_seat_create(display, "seat0");
+    desktop_init();
     struct wlr_xdg_shell *shell = wlr_xdg_shell_create(display, 3);
     scene = wlr_scene_create();
     viewport = wlr_scene_output_create(scene, output);
@@ -238,7 +296,9 @@ int main(int argc, char **argv) {
     if (!wlr_output_commit_state(output, &initial)) return 1;
     wlr_output_state_finish(&initial);
     wlr_output_lock_attach_render(output, true);
-    wlr_output_create_global(output, display);
+    struct wlr_output_layout *layout = wlr_output_layout_create(display);
+    wlr_output_layout_add(layout, output, 0, 0);
+    wlr_xdg_output_manager_v1_create(display, layout);
     struct wl_event_source *control = wl_event_loop_add_fd(loop, STDIN_FILENO,
         WL_EVENT_READABLE, command, NULL);
     deadline = wl_event_loop_add_timer(loop, finish_step, NULL);
@@ -249,6 +309,8 @@ int main(int argc, char **argv) {
     wl_event_source_remove(deadline);
     wl_event_source_remove(control);
     wl_display_destroy_clients(display);
+    desktop_finish();
+    wlr_output_layout_destroy(layout);
     wl_list_remove(&on_surface.link);
     wl_list_remove(&on_top.link);
     wl_list_remove(&on_popup.link);
