@@ -90,3 +90,67 @@ python3 -m benchmarks.report build/vps/raw.jsonl
 | scroll | oneframe | 4 | 2.52 | 1.67 | — | 9.91 | 44.4 | 6 |
 
 Scrolling reduced total CPU by about 84% and Foot plus its producer used about 80% less CPU. Each scrolling run returned six different PNGs. Both idle clients consumed negligible CPU. The idle gap reflects the capture path, including a new weston-screenshooter process per request and One Frame's PNG cache. These results cover a terminal workload and do not estimate browser or full agent savings.
+
+## EGL interval override on One Frame
+
+This experiment holds the compositor and application flags constant. Each run starts a private 800 × 600 One Frame display and glmark2-wayland with `--swap-mode immediate -b terrain:duration=600`. The controller observes once a second. Only the test process and its children get a modified library search path.
+
+- **stock** runs glmark2 with its normal EGL library.
+- **forced** forwards the application's interval 0 request to the EGL driver as 1.
+- **passthrough** loads the same proxy and forwards 0 unchanged. This one extra control checks the library path before the paired trials.
+
+glmark2 2023.01 looks up the function on an explicit library handle. The [proxy](../runtime/egl/interval.c) has the filename libEGL.so and depends on the system libEGL.so.1. The runner checks the requested value, argument forwarded and EGL return code. A client opening libEGL.so.1 directly, using a different loader or using Vulkan may bypass it. The original experiment was opt-in. The native launcher now enables pacing by default (see the integrated runtime results below).
+
+The Linux build requires EGL development headers, GNU-compatible dynamic linking and glmark2-wayland. On WSL2 the hardware sample requires a working Mesa D3D12 backend and Windows interop. From the repository root with a working compositor build and dependencies on PATH:
+
+```sh
+make all
+python3 -m benchmarks.egl_interval --wsl-gpu --seconds 6 --repeats 4
+```
+
+Without `--wsl-gpu`, the runner records CPU and buffer metrics with a null GPU field. It rejects duplicate PNGs, a missing override on the instrumented path, renderer changes and unavailable hardware counters when requested. Each session warms up for one second, steps six times, takes a preliminary screenshot and waits 400 ms before sampling. The order alternates across four pairs. [Raw records](egl-interval-wsl2.jsonl) include PNG hashes and Windows counter deltas.
+
+WSL2 x86-64, Radeon RX 9070 XT, Mesa 25.0.7 D3D12, glmark2 2023.01 and the One Frame Nix compositor built from 56279eb. CPU includes the client, compositor and controller. Counts and utilization are medians across four runs per mode. Latencies are medians across 24 captures per mode.
+
+| Mode | VM 3D % | CPU % of one core | Buffer commits / 6 s | Callbacks / 6 s | Capture ms | Distinct images per run |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Stock immediate | 23.884 | 50.42 | 4327.5 | 0 | 32.98 | 6 |
+| Forced interval 1 | 0.0359 | 3.78 | 6 | 6 | 37.70 | 6 |
+
+The passthrough control recorded 22.87% VM 3D and 4186 commits in six seconds. Forced interval 1 reduced the measured busy fraction by 99.85% relative to stock in this scene. The VM counter covers the busiest 3D engine across WSL. It cannot establish process-specific GPU time, electricity saved or behavior on other drivers. Each forced run delivered a new buffer during each observation. The stock client submitted independently with no pending callbacks, so the step update flag was false even though PNGs changed.
+
+## Vulkan on WSL2 with the Mesa FIFO override
+
+[Runner](vulkan.py) · [Raw records](vulkan-wsl2.jsonl)
+
+Both groups ran `vkcube --wsi wayland --width 800 --height 600 --present_mode 1` on a private One Frame compositor. Mode 1 requests MAILBOX. The tested display rejected IMMEDIATE (0). The only change for the forced group was [MESA_VK_WSI_PRESENT_MODE=fifo](https://docs.mesa3d.org/envvars.html#envvar-MESA_VK_WSI_PRESENT_MODE) in the client environment. No custom Vulkan layer was active in the timing runs.
+
+The client was Debian vulkan-tools 1.4.304.0 with Mesa Dozen 26.3.1-3 on Direct3D12 (Radeon RX 9070 XT). Dozen reported itself as a non-conformant implementation for testing. The compositor came from the Nix build at 56279eb. Each run warmed up with eight steps and a preliminary observation. After 500 ms it measured two seconds without requests, followed by six seconds at one observation per second. Four pairs ran in alternating order.
+
+| Mode | VM 3D without requests | VM 3D at 1 Hz | CPU at 1 Hz | Commits per 6 s | Median PNG time |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| MAILBOX | 22.61% | 22.18% | 51.63% | 12104.5 | 3.11 ms |
+| Forced FIFO | 0.00% | 0.0124% | 0.47% | 6 | 3.42 ms |
+
+Medians are across four runs per mode, or 24 observations per mode for latency. The busiest WSL VM 3D engine's measured busy fraction fell by 99.94% relative to MAILBOX. CPU includes the application, compositor and controller. Zero means no counted activity in the interval. These are short measurements of a single scene and driver, with no power or process-specific GPU measurements.
+
+Each trace pair is the number of Wayland buffer commits since the sampling window began, immediately before and after an observation. All four forced traces were [[0,1],[1,2],[2,3],[3,4],[4,5],[5,6]]. There were zero commits in each forced two-second idle window. All runs produced six distinct PNGs. A separate diagnostic layer counted vkcube queue submissions and presentation calls after warm-up. Across six irregular pauses of 0.3 to 2.1 seconds, neither count advanced during the pauses. Each observation advanced both by one. The swapchain can queue work ahead of time, so these counts do not guarantee that a captured image reflects the most recent input.
+
+With vkcube on PATH, a built One Frame compositor and a working Mesa Wayland Vulkan ICD, the timed test runs from the repository root:
+
+```sh
+python3 -m benchmarks.vulkan --wsl-gpu --repeats 4 --seconds 6
+```
+
+Without Windows interop or a D3D12 adapter, omit `--wsl-gpu` for CPU and commit metrics only. The runner does not set a global environment variable or enable this override in normal desktop sessions.
+
+## Integrated native runtime
+
+The earlier two series predate the runtime defaults. The current runners launch the stock group with `Display(pacing=False)` and the forced group through the default client environment. The earlier WSL2 schedules, clients and hardware were reused. The comparison and Chromium harnesses for the older Weston series leave client overrides disabled. Some build and test activity overlapped this run, and the VM counter includes other processes.
+
+| Application | 3D engine, stock → paced | CPU, stock → paced | Buffer commits per six seconds | Median PNG time |
+| --- | --- | --- | --- | --- |
+| [glmark2](egl-runtime.jsonl) | 23.153% → 0.0356% | 49.75% → 3.65% | 4118.5 → 6 | 32.62 → 35.99 ms |
+| [vkcube](mesa-runtime.jsonl) | 22.552% → 0.0125% | 50.97% → 0.38% | 11559 → 6 | 3.14 → 3.46 ms |
+
+Each paced run returned six different PNGs. The four vkcube traces had no commits in the initial two-second idle windows. The EGL passthrough control recorded 23.60% VM 3D. The graphics overrides operate together on normal native sessions. These tests use separate applications to exercise each path.

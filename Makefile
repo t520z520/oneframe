@@ -24,3 +24,15 @@ test-plugins: all
 	ONEFRAME_SOURCE=1 node --test plugins/openclaw/test.ts
 
 .PHONY: test-plugins
+
+# Loaded only by native clients of a paced display.
+all: build/egl-shim/libEGL.so build/egl-shim/liboneframe-interval.so
+
+build/egl-shim/libEGL.so: runtime/egl/interval.c
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(shell pkg-config --cflags egl) -shared -fPIC -o $@ $< \
+		$(LDFLAGS) -Wl,--no-as-needed -l:libEGL.so.1 -ldl
+
+build/egl-shim/liboneframe-interval.so: runtime/egl/interval.c
+	mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(shell pkg-config --cflags egl) -shared -fPIC -o $@ $< $(LDFLAGS) -ldl

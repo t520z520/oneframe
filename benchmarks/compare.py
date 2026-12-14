@@ -128,7 +128,7 @@ def run(case, backend, seconds, sample, trial, folder):
                 time.sleep(.01)
             capture = lambda: weston_capture(env, tmp)
         else:
-            display = stack.enter_context(Display(800, 600))
+            display = stack.enter_context(Display(800, 600, pacing=False))
             env = display.env
             server = display._server
             capture = lambda: display.observe()[0]

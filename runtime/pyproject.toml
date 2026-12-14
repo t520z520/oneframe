@@ -11,3 +11,6 @@ description = "Session controller for the One Frame Wayland compositor"
 [project.scripts]
 oneframe = "oneframe:main"
 oneframe-desktop = "oneframe.desktop:main"
+
+[tool.setuptools]
+packages = ["oneframe"]

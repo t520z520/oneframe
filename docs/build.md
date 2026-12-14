@@ -27,7 +27,7 @@ For the standalone capture demo on Debian 13 (trixie), including a Debian WSL2 d
 ```sh
 apt-get update
 apt-get install -y build-essential pkg-config python3 libwlroots-0.18-dev \
-    libwayland-bin wayland-protocols libpng-dev libxkbcommon-dev weston
+    libwayland-bin wayland-protocols libpng-dev libxkbcommon-dev libegl-dev weston
 ```
 
 As a regular user, run these from the checkout.

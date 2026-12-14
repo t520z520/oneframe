@@ -66,6 +66,8 @@ export class BrowserSession {
       "XAUTHORITY",
       "XDG_RUNTIME_DIR",
       "LD_LIBRARY_PATH",
+      "ONEFRAME_FORCE_INTERVAL",
+      "MESA_VK_WSI_PRESENT_MODE",
       "FONTCONFIG_FILE",
       "XDG_DATA_DIRS",
       "LANG",

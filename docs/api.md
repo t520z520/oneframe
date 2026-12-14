@@ -44,3 +44,11 @@ These rates are requested by the harness. They compare two schedules on One Fram
 The compositor accepts `zwlr_screencopy_manager_v1` for the whole output and, on wlroots 0.19, `ext_image_copy_capture_manager_v1` for individual toplevels. A request releases the outstanding frame callbacks. The compositor schedules a copy after 16 ms when callbacks were released, or after 1 ms otherwise. These requests do not use the Python PNG cache or its 100 ms timeout. A slow application can miss that copy.
 
 Native windows initially overlap at the origin. Focus raises a window. Window capture draws its surface and subsurfaces even if another window covers it. Popup surfaces are separate windows. Use X11 mode for traditional decorations and window positioning.
+
+## Client frame pacing
+
+`Display()`, the capture CLI and `oneframe-desktop --native` enable client pacing by default. It affects processes inheriting the display's client environment. The parent shell, compositor and X11 compatibility launcher keep their existing settings. `Display(pacing=False)` or `--no-pacing` preserves inherited settings and disables the extra client overrides. The compositor still schedules Wayland callbacks on observation.
+
+- Mesa clients inherit `MESA_VK_WSI_PRESENT_MODE=fifo`. Drivers can ignore the setting. No custom Vulkan layer is required.
+- The Nix runtime or `make all` provides two small shared objects. A preload handles direct EGL symbol references. A private libEGL.so forwards explicit lookups to libEGL.so.1. The wrapper changes interval 0 to 1 and preserves other values. `ONEFRAME_EGL_TRACE=1` logs the request, forwarded interval and driver return code. Python-only installations without these files enable only the Mesa setting.
+- Explicit lookups on libEGL.so.1, private loaders, a sanitized environment or a different ABI can bypass the wrapper. A synchronized swap can block a client waiting for a callback. Disable pacing for clients that stop handling input or depend on continuous rendering. The launcher cannot throttle unrelated compute queues.

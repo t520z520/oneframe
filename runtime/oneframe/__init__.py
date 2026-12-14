@@ -11,6 +11,8 @@ import subprocess
 import tempfile
 import time
 
+from .pacing import configure
+
 
 def server_path():
     local = Path(__file__).resolve().parents[2] / "build/oneframed"
@@ -20,7 +22,7 @@ def server_path():
 class Display:
     """Single caller. All client processes launched here belong to this session."""
 
-    def __init__(self, width=1280, height=720):
+    def __init__(self, width=1280, height=720, *, pacing=True):
         self._runtime = tempfile.TemporaryDirectory(prefix="oneframe-", dir="/tmp")
         self.env = dict(os.environ, XDG_RUNTIME_DIR=self._runtime.name,
                         WAYLAND_DISPLAY="oneframe-0", XDG_SESSION_TYPE="wayland")
@@ -34,6 +36,8 @@ class Display:
                 [server_path(), str(width), str(height)],
                 env=self.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
             self._request(b"")
+            if pacing:
+                configure(self.env)
         except BaseException:
             self.close()
             raise
@@ -127,6 +131,7 @@ def main():
     parser = argparse.ArgumentParser(description="Run a Wayland client on a private display.")
     parser.add_argument("--stdio", action="store_true",
                         help="Read observe lines on stdin and emit one JSON response per line")
+    parser.add_argument("--no-pacing", action="store_true", help="Leave client EGL and Mesa settings unchanged")
     parser.add_argument("--width", type=int, default=1280)
     parser.add_argument("--height", type=int, default=720)
     parser.add_argument("--frames", type=int, default=3)
@@ -137,7 +142,7 @@ def main():
     if args.frames < 1 or args.interval < 0:
         parser.error("Use positive frame count and nonnegative interval")
     if args.stdio:
-        with Display(args.width, args.height) as display:
+        with Display(args.width, args.height, pacing=not args.no_pacing) as display:
             display.launch(*args.client, stdout=sys.stderr)
             display.wait_mapped()
             for request in sys.stdin:
@@ -149,7 +154,7 @@ def main():
                                   "updated": updated}), flush=True)
         return
     args.output.mkdir(exist_ok=True, parents=True)
-    with Display(args.width, args.height) as display:
+    with Display(args.width, args.height, pacing=not args.no_pacing) as display:
         display.launch(*args.client)
         display.wait_mapped()
         for i in range(args.frames):

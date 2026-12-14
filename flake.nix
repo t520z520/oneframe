@@ -46,6 +46,18 @@
             '';
             meta.mainProgram = "oneframed";
           };
+          pacing = pkgs.stdenv.mkDerivation {
+            name = "oneframe-pacing";
+            src = ./runtime/egl;
+            buildInputs = [ pkgs.libglvnd ];
+            buildPhase = ''
+              $CC -O2 -shared -fPIC interval.c -o libEGL.so -Wl,--no-as-needed -l:libEGL.so.1 -ldl
+              $CC -O2 -shared -fPIC interval.c -o liboneframe-interval.so -ldl
+            '';
+            installPhase = ''
+              install -Dm755 -t "$out/lib/oneframe" *.so
+            '';
+          };
           desktop = pkgs.writeShellApplication {
             name = "oneframe-desktop";
             runtimeInputs = with pkgs; [ xwayland openbox xdotool dbus x11vnc wayvnc wtype grim wlrctl ];
@@ -102,6 +114,8 @@
             pyproject = true;
             build-system = [ pkgs.python3Packages.setuptools ];
             postPatch = ''
+              substituteInPlace oneframe/pacing.py \
+                --replace-fail 'PACKAGED = ""' 'PACKAGED = "${self.packages.${system}.pacing}/lib/oneframe"'
               substituteInPlace oneframe/__init__.py \
                 --replace-fail 'else "oneframed"' 'else "${self.packages.${system}.compositor}/bin/oneframed"'
             '';
@@ -118,7 +132,7 @@
           default = pkgs.mkShell {
             FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; };
             inputsFrom = [ packages.compositor ];
-            packages = with pkgs; [ nodejs_24 python3 self.packages.${system}.test-clients weston foot
+            packages = with pkgs; [ nodejs_24 python3 libglvnd self.packages.${system}.test-clients weston foot
               xwayland xauth openbox xterm xdotool xclip xwininfo xmessage xrandr
               grim wtype wlrctl wl-clipboard wayvnc wayland-utils dbus at-spi2-core x11vnc yad ];
             ONEFRAME_DATA = "${pkgs.at-spi2-core}/share";
@@ -156,7 +170,7 @@
           '';
           integration = pkgs.runCommand "oneframe-integration" {
             nativeBuildInputs = [
-              pkgs.python3 packages.test-clients pkgs.foot pkgs.wtype pkgs.wlrctl
+              pkgs.python3 pkgs.stdenv.cc packages.test-clients pkgs.foot pkgs.wtype pkgs.wlrctl
               pkgs.grim pkgs.wl-clipboard
             ];
             FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; };
@@ -166,6 +180,8 @@
             chmod -R u+w source
             cd source
             export ONEFRAME_SERVER=${packages.compositor}/bin/oneframed
+            mkdir -p build
+            ln -s ${packages.pacing}/lib/oneframe build/egl-shim
             python3 -m unittest discover -s tests -v
             ${packages.default}/bin/oneframe --frames 1 -- weston-simple-shm
             test -s frames/0001.png

@@ -109,7 +109,7 @@ def browser(backend, logpath, flags):
                 time.sleep(0.01)
             platform = ["--ozone-platform=wayland"]
         elif backend in ("oneframe", "preview"):
-            display = stack.enter_context(Display(1024, 768))
+            display = stack.enter_context(Display(1024, 768, pacing=False))
             server = display._server
             for key in ("XDG_RUNTIME_DIR", "WAYLAND_DISPLAY", "XDG_SESSION_TYPE"):
                 env[key] = display.env[key]

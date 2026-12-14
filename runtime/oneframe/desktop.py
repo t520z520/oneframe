@@ -244,7 +244,9 @@ def serve(display, host, env, control, vnc, takeover, panel=None):
 
 def run(args):
     with ExitStack() as stack:
-        display = stack.enter_context(Display(args.width, args.height))
+        display = stack.enter_context(
+            Display(args.width, args.height, pacing=args.native and not args.no_pacing)
+        )
         root = Path(display.env["XDG_RUNTIME_DIR"])
         if args.native:
             env = display.env.copy()
@@ -262,7 +264,16 @@ def run(args):
         # service activation so simultaneous AT-SPI buses get distinct sockets.
         keys = [
             k
-            for k in ("XDG_RUNTIME_DIR", "DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY")
+            for k in (
+                "XDG_RUNTIME_DIR",
+                "DISPLAY",
+                "XAUTHORITY",
+                "WAYLAND_DISPLAY",
+                "MESA_VK_WSI_PRESENT_MODE",
+                "ONEFRAME_FORCE_INTERVAL",
+                "LD_PRELOAD",
+                "LD_LIBRARY_PATH",
+            )
             if k in env
         ]
         subprocess.run(
@@ -308,11 +319,16 @@ def main():
         action="store_true",
         help="Run Wayland clients directly without Xwayland",
     )
+    parser.add_argument(
+        "--no-pacing",
+        action="store_true",
+        help="Leave client EGL and Mesa settings unchanged",
+    )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
         "--panel",
         choices=["openclaw", "hermes"],
-        help="Publish Xwayland to the framework's desktop viewer",
+        help="Publish the private display to the framework's desktop viewer",
     )
     parser.add_argument(
         "--panel-port",
