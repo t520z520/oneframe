@@ -6,7 +6,38 @@ The useful distinction is whether the application waits. A scrolling terminal ca
 
 **Experimental.** Tested on WSL2 with Foot, a GTK progress dialog and glmark2. The compositor uses wlroots 0.18 and Pixman. A client can use hardware acceleration if it can present through shared memory. See the [Weston comparison](benchmarks/README.md) for measurements and limits.
 
-## Try it
+## Monorepo
+
+Run builds and tests from the repository root. Each component has its own Nix output.
+
+| Component | Purpose | Build |
+| --- | --- | --- |
+| [compositor](compositor/) | C server, Wayland scheduling and PNG encoding | `nix build .#compositor` |
+| [runtime](runtime/) | Python session lifecycle, CLI and observation requests | `nix build .#runtime` |
+| [OpenClaw adapter](plugins/openclaw/) | TypeScript client for the CLI | `nix build .#openclaw` |
+| [Hermes adapter](plugins/hermes/) | Python interface to the same runtime | `nix build .#hermes` |
+
+The [adapters](plugins/README.md) support observation only. Framework registration and input control are pending. The [benchmarks](benchmarks/) and [integration tests](tests/) use the same runtime.
+
+## Try it with Nix
+
+On Linux with flakes enabled, run these commands from the checkout.
+
+```sh
+nix build
+nix run . -- --help
+nix flake check -L
+nix develop
+make -B test test-plugins
+python3 -m benchmarks.experiment
+./result/bin/oneframe --width 320 --height 320 --frames 3 --interval 1 -- weston-simple-shm
+```
+
+The lock file pins nixpkgs 25.11 for wlroots 0.18.3. The default package includes the Python controller and compositor. The development shell adds Weston, its sample clients and Foot. Force a rebuild with `make -B` when switching toolchains.
+
+One Frame creates a private display socket. Applications retain the permissions of the process that launches them. For isolation, run the compositor and applications together inside the sandbox selected by the agent framework. One Frame does not start containers or require a container runtime.
+
+## Try it on Debian without Nix
 
 On Debian 13 (trixie), including a Debian WSL2 distro, install the build dependencies as root.
 
@@ -20,17 +51,11 @@ As a regular user, run these from the checkout.
 
 ```sh
 make test
-python3 experiment.py
+python3 -m benchmarks.experiment
 python3 oneframe.py --width 320 --height 320 --frames 3 --interval 1 -- weston-simple-shm
 ```
 
 Open `frames/0001.png` through `0003.png`. The CLI overwrites matching filenames. Choose another directory with `--output`. The JSON lines report counters and whether any new buffer arrived during each observation.
-
-## Optional container
-
-The Dockerfile packages the compositor and smoke tests with Debian 13's wlroots ABI. It's useful on a host with a different wlroots release. The image defaults to the small callback experiment and runs as an unprivileged user. The full Weston comparison and Windows GPU sampler run separately on the host.
-
-With Docker, run `docker build -t oneframe .`, then `docker run --rm oneframe` for the experiment or `docker run --rm oneframe make test` for integration tests. No host Wayland socket or GPU mount is needed.
 
 ## Python API
 
@@ -62,7 +87,7 @@ See the [Chromium comparison](benchmarks/chromium/README.md) for identical CDP s
 
 ## Small callback experiment
 
-`experiment.py` runs the same unmodified `weston-simple-shm` animation in two fresh sessions. Both save the PNGs in memory at one-second intervals. The first also pulses between captures. Counts exclude startup. On WSL2 with wlroots 0.18.2 and Weston 14.0.2, one run produced
+`benchmarks/experiment.py` runs the same unmodified `weston-simple-shm` animation in two fresh sessions. Both save the PNGs in memory at one-second intervals. The first also pulses between captures. Counts exclude startup. On WSL2 with wlroots 0.18.2 and Weston 14.0.2, one run produced
 
 ```text
 60 Hz, 3.007s callbacks=180 buffers=180 captures=3 distinct_pngs=3 missed=0
@@ -73,7 +98,7 @@ These rates are requested by the harness. They compare two schedules on One Fram
 
 ## How it works
 
-The [server](src/server.c) and [Python controller](oneframe.py) communicate over private pipes. Only an explicit capture triggers composition. The C event loop waits for a new buffer or a deadline without polling the client. A changed scene gets a full Pixman redraw and fast lossless PNG encoding. Fast encoding trades larger files for less CPU time.
+The [server](compositor/src/server.c) and [Python controller](runtime/oneframe/__init__.py) communicate over private pipes. Only an explicit capture triggers composition. The C event loop waits for a new buffer or a deadline without polling the client. A changed scene gets a full Pixman redraw and fast lossless PNG encoding. Fast encoding trades larger files for less CPU time.
 
 A step releases callbacks on **all mapped surfaces**. The first buffer commit can come from an unrelated window. Use a single trusted app per display. The update flag confirms a commit during the wait, not that a task is complete. For a clock-driven client that submits on its own, a capture may change even if the flag is false.
 

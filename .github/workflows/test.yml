@@ -5,18 +5,16 @@ permissions:
 jobs:
   integration:
     runs-on: ubuntu-latest
-    container: debian:trixie
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - run: |
-          apt-get update
-          apt-get install -y --no-install-recommends build-essential pkg-config python3 libwlroots-0.18-dev libwayland-bin wayland-protocols libpng-dev weston
-      - run: make test
-      - run: python3 experiment.py
-      - name: Smoke test against Weston
+      - uses: cachix/install-nix-action@v31
+      - run: nix flake check -L
+      - name: Callback experiment and Weston smoke test
         run: |
-          apt-get install -y --no-install-recommends libweston-14-dev foot fonts-dejavu-mono
-          make build/seat.so
-          LANG=C.UTF-8 python3 -m benchmarks.compare --cases scroll --seconds 2 --repeats 1
-          python3 -m benchmarks.report build/results/raw.jsonl
+          nix develop -c bash -eu -c '
+            make all build/seat.so
+            python3 -m benchmarks.experiment
+            python3 -m benchmarks.compare --cases scroll --seconds 2 --repeats 1
+            python3 -m benchmarks.report build/results/raw.jsonl
+          '

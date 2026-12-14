@@ -66,3 +66,27 @@ CPU and VM 3D are medians across the three trials. Capture latency and PNG size 
 | immediate | oneframe | 3 | 52.54 | 45.60 | 17.785 | 32.44 | 1118.9 | 5 |
 
 Foot and the GTK dialog used less application CPU when paced. The idle terminal already used little CPU on either backend, so the end-to-end difference there reflects screenshot handling. GPU utilization fell substantially with synchronized swaps. Immediate swaps kept the 3D engine busy. The test GPU is a desktop card. These short measurements cannot predict capacity or energy savings on a low-end server.
+
+## Single-core VPS
+
+Ubuntu 24.04 x86_64, one vCPU, 961 MiB visible RAM. Both compositors used Pixman with Foot 1.25.0 and DejaVu Sans Mono. A temporary unprivileged service ran the locally built binaries with a 280 MiB memory limit. The limit describes the test setup, not measured memory usage. No GPU counters were collected.
+
+To repeat the workload in the Nix development shell, run from the project root.
+
+```sh
+nix develop
+make -B all build/seat.so
+python3 -m benchmarks.compare --cases idle scroll --seconds 6 --repeats 4 --out build/vps
+python3 -m benchmarks.report build/vps/raw.jsonl
+```
+
+[Raw measurements](vps.jsonl) cover four alternating pairs per case, one 800 × 600 PNG per second. CPU is the median percentage of one core across runs. Capture times are medians across requests.
+
+| Case | Backend | Runs | CPU % | Client % | VM 3D % | Capture ms | PNG KiB | Min distinct |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| idle | weston | 4 | 3.24 | 0.00 | — | 66.19 | 2.8 | 1 |
+| idle | oneframe | 4 | 0.05 | 0.00 | — | 0.18 | 11.6 | 1 |
+| scroll | weston | 4 | 16.23 | 8.42 | — | 66.03 | 34.0 | 6 |
+| scroll | oneframe | 4 | 2.52 | 1.67 | — | 9.91 | 44.4 | 6 |
+
+Scrolling reduced total CPU by about 84% and Foot plus its producer used about 80% less CPU. Each scrolling run returned six different PNGs. Both idle clients consumed negligible CPU. The idle gap reflects the capture path, including a new weston-screenshooter process per request and One Frame's PNG cache. These results cover a terminal workload and do not estimate browser or full agent savings.
